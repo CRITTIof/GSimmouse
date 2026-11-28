@@ -68,7 +68,15 @@ struct CursorAppearance {
     double outlineWidth = 1.4;
 };
 
+struct AutoMouseOptions {
+    bool enabled = false;
+    std::optional<PointI> spawn;
+    int maxCount = 8; // 包含初始鼠标；每组最多16只。
+    bool replaceOldest = true;
+};
+
 struct Options {
+    AutoMouseOptions autoMouse;
     double speed = 1.0;
     BackendKind backend = BackendKind::Auto;
     Easing easing;

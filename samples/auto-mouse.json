@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "name": "自动鼠标组演示",
+  "description": "仅移动不点击；生成、复用初始鼠标、满组淘汰。请按实际屏幕调整坐标。",
+  "options": {
+    "autoMouse": {
+      "enabled": true,
+      "spawn": [500, 450],
+      "maxCount": 3,
+      "overflow": "replaceOldest"
+    }
+  },
+  "mice": [
+    {
+      "id": "demo",
+      "start": [1000, 450],
+      "steps": [
+        {"action": "move", "x": 650, "y": 450, "duration": 700},
+        {"action": "wait", "ms": 500},
+        {"action": "move", "x": 1100, "y": 450, "duration": 700},
+        {"action": "wait", "ms": 500},
+        {"action": "move", "x": 300, "y": 450, "duration": 700},
+        {"action": "wait", "ms": 500},
+        {"action": "move", "x": 510, "y": 450, "duration": 700},
+        {"action": "wait", "ms": 1200}
+      ]
+    }
+  ]
+}

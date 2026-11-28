@@ -86,6 +86,9 @@
             },
             "showKeys": {
               "$ref": "#/$defs/options/properties/showKeys"
+            },
+            "autoMouse": {
+              "$ref": "#/$defs/autoMouse"
             }
           }
         },
@@ -159,10 +162,21 @@
       "minItems": 2,
       "maxItems": 2
     },
+    "autoMouse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "spawn": { "$ref": "#/$defs/point", "description": "鼠标出现点，启用后必填；屏幕物理坐标" },
+        "maxCount": { "type": "integer", "minimum": 1, "maximum": 16, "default": 8, "description": "每组存活上限，包含初始鼠标" },
+        "overflow": { "enum": ["replaceOldest", "stopAdding"], "default": "replaceOldest" }
+      }
+    },
     "options": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "autoMouse": { "$ref": "#/$defs/autoMouse" },
         "speed": {
           "type": "number",
           "minimum": 0.1,

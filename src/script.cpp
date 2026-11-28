@@ -136,7 +136,7 @@ gjson::Value mergeOptions(gjson::Value base, const gjson::Value& overrides) {
         auto found = std::find_if(base.members.begin(), base.members.end(),
             [&](const auto& item) { return item.first == name; });
         if (found == base.members.end()) base.members.emplace_back(name, value);
-        else if (name == "cursor") found->second = mergeOptions(found->second, value);
+        else if (name == "cursor" || name == "autoMouse") found->second = mergeOptions(found->second, value);
         else found->second = value;
     }
     return base;
@@ -246,6 +246,13 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
 
     if (const gjson::Value* options = document.find("options")) {
         Options& out = script.options;
+        if (const auto* automatic = options->find("autoMouse")) {
+            out.autoMouse.enabled = booleanOr(*automatic,"enabled",false);
+            if (const auto* point = automatic->find("spawn"))
+                out.autoMouse.spawn = PointI{static_cast<int>(point->items[0].number),static_cast<int>(point->items[1].number)};
+            out.autoMouse.maxCount = static_cast<int>(numberOr(*automatic,"maxCount",8));
+            out.autoMouse.replaceOldest = stringOr(*automatic,"overflow","replaceOldest")=="replaceOldest";
+        }
         out.speed = std::clamp(numberOr(*options, "speed", 1.0), 0.1, 10.0);
         const std::string backend = stringOr(*options, "backend", "auto");
         if (backend == "wm") out.backend = BackendKind::Wm;
@@ -481,6 +488,7 @@ BackendKind chooseBackend(const Script& script) {
 }
 
 std::vector<SchemaIssue> checkSemantics(const Script& script) {
+    // 出现点可由根继承；合并后再检查，允许子轨单独关闭功能。
     std::vector<SchemaIssue> issues;
 
     if (!script.mice.empty()) {
@@ -500,6 +508,8 @@ std::vector<SchemaIssue> checkSemantics(const Script& script) {
         return issues;
     }
 
+    if (script.options.autoMouse.enabled && !script.options.autoMouse.spawn)
+        issues.push_back({true,"$.options.autoMouse.spawn","启用自动多鼠标时必须定义出现点"});
     std::map<std::string, std::size_t> keys;
     for (std::size_t i = 0; i < script.steps.size(); ++i) {
         const Step& step = script.steps[i];

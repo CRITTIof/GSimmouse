@@ -6,6 +6,7 @@
 #pragma once
 
 #include <map>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@ struct Action {
     int dy = 0;
     std::optional<TargetSelector> target;
     Key key;
+    std::size_t cursorId = 0;
 };
 
 struct Segment {
@@ -56,6 +58,7 @@ struct StepSpan {
     double startMs = 0.0;
     double endMs = 0.0;
     std::string description;
+    std::size_t cursorId = 0;
 };
 
 struct Frame {
@@ -64,6 +67,18 @@ struct Frame {
     Phase phase = Phase::Idle;
     MouseButton button = MouseButton::Left;
     double progress = 0.0;
+};
+
+// 每次生成具有独立身份和生命周期；已淘汰路径仅保留用于演练与快照。
+struct CursorPath {
+    std::size_t slot = 0;
+    double bornMs = 0;
+    double retiredMs = std::numeric_limits<double>::infinity();
+    double startX = 0, startY = 0;
+    double endX = 0, endY = 0;
+    std::vector<Segment> segments;
+    std::vector<Ripple> ripples;
+    bool visibleAt(double time) const { return time >= bornMs && time < retiredMs; }
 };
 
 class Timeline {
@@ -77,7 +92,10 @@ public:
     double rippleLifeMs() const { return rippleLifeMs_; }
 
     Frame frameAt(double timeMs) const;
+    Frame cursorFrameAt(std::size_t cursor, double timeMs) const;
     void collectRipples(double timeMs, std::vector<const Ripple*>& out) const;
+    void collectCursorRipples(std::size_t cursor, double timeMs, std::vector<const Ripple*>& out) const;
+    const std::vector<CursorPath>& cursors() const { return cursors_; }
 
     const std::vector<Action>& actions() const { return actions_; }
     const std::vector<StepSpan>& stepSpans() const { return stepSpans_; }
@@ -88,7 +106,7 @@ private:
     double startY_ = 0.0;
     double durationMs_ = 0.0;
     double rippleLifeMs_ = 320.0;
-    std::vector<Segment> segments_;
+    std::vector<CursorPath> cursors_;
     std::vector<Action> actions_;
     std::vector<Ripple> ripples_;
     std::vector<StepSpan> stepSpans_;

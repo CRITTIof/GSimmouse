@@ -36,13 +36,18 @@ void InputArbiter::release(std::size_t mouse) {
 namespace {
 using Clock=std::chrono::steady_clock;
 
+struct CursorVisual {
+    Canvas canvas;
+    Renderer renderer;
+    LayeredWindow overlay;
+    std::optional<std::size_t> identity;
+};
+
 struct Track {
     const Script* script=nullptr;
     Timeline timeline;
     std::unique_ptr<Backend> backend;
-    Canvas canvas;
-    Renderer renderer;
-    LayeredWindow overlay;
+    std::vector<std::unique_ptr<CursorVisual>> visuals;
     std::size_t next=0;
     double time=0;
     bool waiting=false;
@@ -100,11 +105,25 @@ bool dispatch(Track& track, const Action& a, std::string& error) {
 
 bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
           SceneBounds& bounds, std::string& error) {
-    std::vector<const Ripple*> ripples;
-    track.timeline.collectRipples(time,ripples);
-    if (!track.renderer.render(track.canvas.dc(),track.timeline.frameAt(time),time,ripples,screen,bounds,error)) return false;
-    if (present && !track.overlay.present(bounds.x,bounds.y,track.renderer.canvasSize(),track.renderer.canvasSize(),track.canvas.bits())) {
-        error="提交鼠标覆盖层失败（错误码 "+std::to_string(GetLastError())+"）"; return false;
+    const auto& paths=track.timeline.cursors();
+    for (std::size_t slot=0;slot<track.visuals.size();++slot) {
+        auto& visual=*track.visuals[slot];
+        std::optional<std::size_t> identity;
+        for (std::size_t i=0;i<paths.size();++i)
+            if (paths[i].slot==slot && paths[i].visibleAt(time)) { identity=i; break; }
+        if (!identity) {
+            if (present) ShowWindow(visual.overlay.hwnd(),SW_HIDE);
+            visual.identity.reset();
+            continue;
+        }
+        if (visual.identity!=identity) visual.renderer.resetTrail();
+        visual.identity=identity;
+        std::vector<const Ripple*> ripples;
+        track.timeline.collectCursorRipples(*identity,time,ripples);
+        if (!visual.renderer.render(visual.canvas.dc(),track.timeline.cursorFrameAt(*identity,time),time,ripples,screen,bounds,error)) return false;
+        if (present && !visual.overlay.present(bounds.x,bounds.y,visual.renderer.canvasSize(),visual.renderer.canvasSize(),visual.canvas.bits())) {
+            error="提交鼠标覆盖层失败（错误码 "+std::to_string(GetLastError())+"）"; return false;
+        }
     }
     return true;
 }
@@ -120,14 +139,21 @@ bool snapshot(std::vector<std::unique_ptr<Track>>& tracks, const ScreenMetrics& 
         const double at=std::min(duration*0.5,track->timeline.durationMs());
         for (double t=0;t<at;t+=1000.0/60.0) if (!draw(*track,t,screen,false,bounds,error)) return false;
         if (!draw(*track,at,screen,false,bounds,error)) return false;
-        const int size=track->renderer.canvasSize();
-        const auto* source=static_cast<const unsigned char*>(track->canvas.bits());
-        for (int y=0;y<size;++y) for (int x=0;x<size;++x) {
-            const int dx=bounds.x-screen.x+x, dy=bounds.y-screen.y+y;
-            if (dx<0 || dy<0 || dx>=screen.width || dy>=screen.height) continue;
-            const auto* p=source+(static_cast<std::size_t>(y)*size+x)*4;
-            auto* q=pixels.data()+(static_cast<std::size_t>(dy)*screen.width+dx)*4;
-            for (int channel=0;channel<3;++channel) q[channel]=static_cast<unsigned char>(std::min(255u,p[channel]+q[channel]*(255u-p[3])/255u));
+        for (auto& visual : track->visuals) {
+            if (!visual->identity) continue;
+            // 每个窗口有独立场景边界；重新提交同刻画面取得其位置。
+            std::vector<const Ripple*> ripples;
+            track->timeline.collectCursorRipples(*visual->identity,at,ripples);
+            if (!visual->renderer.render(visual->canvas.dc(),track->timeline.cursorFrameAt(*visual->identity,at),at,ripples,screen,bounds,error)) return false;
+            const int size=visual->renderer.canvasSize();
+            const auto* source=static_cast<const unsigned char*>(visual->canvas.bits());
+            for (int y=0;y<size;++y) for (int x=0;x<size;++x) {
+                const int dx=bounds.x-screen.x+x, dy=bounds.y-screen.y+y;
+                if (dx<0 || dy<0 || dx>=screen.width || dy>=screen.height) continue;
+                const auto* p=source+(static_cast<std::size_t>(y)*size+x)*4;
+                auto* q=pixels.data()+(static_cast<std::size_t>(dy)*screen.width+dx)*4;
+                for (int channel=0;channel<3;++channel) q[channel]=static_cast<unsigned char>(std::min(255u,p[channel]+q[channel]*(255u-p[3])/255u));
+            }
         }
     }
     BITMAPFILEHEADER file{}; file.bfType=0x4D42; file.bfOffBits=sizeof(file)+sizeof(BITMAPINFOHEADER);
@@ -177,15 +203,31 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
         duration=std::max(duration,track->timeline.durationMs());
         std::printf("== 鼠标 %s：%zu 步，%.0fms，后端 %s\n",mouse.id.c_str(),mouse.steps.size(),track->timeline.durationMs(),backendName(chooseBackend(mouse)));
         for (const auto& span : track->timeline.stepSpans()) std::printf("  [%6.0fms] %s\n",span.startMs,span.description.c_str());
+        if (mouse.options.autoMouse.enabled) {
+            for (std::size_t i=1;i<track->timeline.cursors().size();++i) {
+                const auto& path=track->timeline.cursors()[i];
+                std::printf("  [%6.0fms] 计划生成 %s#%zu，出现点 (%.0f, %.0f)\n",path.bornMs,mouse.id.c_str(),i,path.startX,path.startY);
+                if (std::isfinite(path.retiredMs)) std::printf("  [%6.0fms] 计划卸载 %s#%zu\n",path.retiredMs,mouse.id.c_str(),i);
+            }
+            for (const auto& span : track->timeline.stepSpans())
+                std::printf("  步骤 %d 执行鼠标：%s#%zu\n",span.index+1,mouse.id.c_str(),span.cursorId);
+        }
         showKeys=showKeys || (mouse.options.showKeys && std::any_of(track->timeline.actions().begin(),track->timeline.actions().end(),[](const Action& a){return a.kind==ActionKind::KeyDown;}));
         if (!options.dryRun && (options.render || !options.snapshot.empty())) {
-            if (!track->renderer.initialize(svg,mouse.options,error) ||
-                !track->canvas.create(track->renderer.canvasSize(),track->renderer.canvasSize(),error)) {
-                std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4;
-            }
-            track->renderer.attachCanvas(track->canvas.dc(),track->canvas.bits());
-            if (options.render && options.snapshot.empty() && !track->overlay.create(track->renderer.canvasSize(),track->renderer.canvasSize(),utf8ToWide("GSimmouse 鼠标 "+mouse.id),error)) {
-                std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4;
+            std::size_t count=1;
+            for (const auto& path : track->timeline.cursors()) count=std::max(count,path.slot+1);
+            for (std::size_t slot=0;slot<count;++slot) {
+                auto visual=std::make_unique<CursorVisual>();
+                if (!visual->renderer.initialize(svg,mouse.options,error) ||
+                    !visual->canvas.create(visual->renderer.canvasSize(),visual->renderer.canvasSize(),error)) {
+                    std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4;
+                }
+                visual->renderer.attachCanvas(visual->canvas.dc(),visual->canvas.bits());
+                if (options.render && options.snapshot.empty() && !visual->overlay.create(visual->renderer.canvasSize(),visual->renderer.canvasSize(),utf8ToWide("GSimmouse 鼠标 "+mouse.id+" 槽 "+std::to_string(slot)),error)) {
+                    std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4;
+                }
+                if (visual->overlay.hwnd()) ShowWindow(visual->overlay.hwnd(),SW_HIDE);
+                track->visuals.push_back(std::move(visual));
             }
         }
         tracks.push_back(std::move(track));
@@ -199,7 +241,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
     showKeys=showKeys && options.render;
     if (showKeys && !keyOverlay.initialize(error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
     for (auto& track : tracks) {
-        for (const auto& other : tracks) track->backend->excludeWindow(other->overlay.hwnd());
+        for (const auto& other : tracks) for (const auto& visual : other->visuals) track->backend->excludeWindow(visual->overlay.hwnd());
         track->backend->excludeWindow(keyOverlay.hwnd());
     }
     auto updateKeys=[&]() {

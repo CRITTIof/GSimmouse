@@ -1,5 +1,6 @@
 #include "backends.h"
 #include "multi_mouse.h"
+#include "timeline.h"
 #include <stdexcept>
 #include <cstdio>
 #include <vector>
@@ -15,6 +16,79 @@ std::mutex eventMutex;
 void clearEvents() { std::lock_guard lock(eventMutex); events.clear(); }
 std::vector<MouseEvent> copyEvents() { std::lock_guard lock(eventMutex); return events; }
 void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
+void testAutoMouseTravel() {
+    Script script;
+    script.options.autoMouse.enabled=true;
+    script.options.autoMouse.spawn=PointI{0,0};
+    script.options.easing.preset=EasingPreset::Linear;
+    Step move; move.x=100; move.y=0; move.duration=100;
+    script.steps.push_back(move);
+    Timeline timeline; std::string error;
+    require(timeline.build(script,1000,0,{},error),"build automatic timeline");
+    require(timeline.frameAt(50).x==50,"automatic travel must start at spawn, not initial cursor");
+}
+void testAutoMouseGroups() {
+    Script script;
+    script.options.autoMouse.enabled=true;
+    script.options.autoMouse.spawn=PointI{0,0};
+    script.options.autoMouse.maxCount=3;
+    script.options.easing.preset=EasingPreset::Linear;
+    auto move=[&](int x) { Step step; step.x=x; step.duration=100; script.steps.push_back(step); };
+    move(100); move(1100); move(-100); move(1);
+    Timeline timeline; std::string error;
+    require(timeline.build(script,1000,0,{},error),"build replacement timeline");
+    const auto& spans=timeline.stepSpans();
+    require(spans[0].cursorId==1 && spans[1].cursorId==0 && spans[2].cursorId==2 && spans[3].cursorId==3,"reuse nearest cursor and replace oldest at capacity");
+    const auto& paths=timeline.cursors();
+    require(paths.size()==4 && paths[1].retiredMs==300 && !paths[1].visibleAt(300),"oldest derived cursor retired at new birth");
+    require(paths[0].visibleAt(10000) && paths[2].visibleAt(10000),"initial and newer derived cursors preserved");
+    require(paths[1].slot==paths[3].slot,"retirement reuses bounded visual resource");
+    require(timeline.cursorFrameAt(0,350).x==1100 && timeline.cursorFrameAt(2,350).x==-100,"inactive cursors remain parked");
+    require(timeline.cursorFrameAt(3,350).x==0.5,"replacement starts at spawn rather than evicted location");
+    script.options.autoMouse.replaceOldest=false;
+    require(timeline.build(script,1000,0,{},error),"build stop adding timeline");
+    require(timeline.cursors().size()==3 && timeline.stepSpans()[3].cursorId==1,"full stopAdding group uses nearest existing member");
+    script.options.autoMouse.maxCount=1;
+    script.options.autoMouse.replaceOldest=true;
+    require(timeline.build(script,1000,0,{},error),"build count one timeline");
+    require(timeline.cursors().size()==1,"count one must never evict initial cursor");
+    script.steps.clear(); script.options.autoMouse.maxCount=3;
+    move(40); move(70);
+    require(timeline.build(script,100,0,{},error),"build tie timeline");
+    require(timeline.cursors().size()==2 && timeline.stepSpans()[1].cursorId==1,"equal distances prefer active member");
+    script.steps.clear(); move(0);
+    require(timeline.build(script,0,0,{},error),"build spawn tie timeline");
+    require(timeline.cursors().size()==1,"equal spawn distance must not create cursor");
+    script.steps.clear();
+    Step down; down.kind=Step::Kind::KeyDown; parseKey("Ctrl",down.key); script.steps.push_back(down);
+    move(100);
+    Step up=down; up.kind=Step::Kind::KeyUp; script.steps.push_back(up); move(0);
+    require(timeline.build(script,1000,0,{},error),"build pinned key timeline");
+    require(timeline.stepSpans()[1].cursorId==0 && timeline.stepSpans()[3].cursorId==1,"held keyboard pins executor until release");
+    script.steps[0].kind=Step::Kind::Down; script.steps[2].kind=Step::Kind::Up;
+    require(timeline.build(script,1000,0,{},error),"build pinned mouse timeline");
+    require(timeline.stepSpans()[1].cursorId==0 && timeline.stepSpans()[3].cursorId==1,"held mouse pins executor until release");
+    script.steps.clear(); move(1); move(1000);
+    script.steps[0].duration=0; script.steps[1].duration=0;
+    script.options.autoMouse.maxCount=2;
+    require(timeline.build(script,1000,0,{},error),"build zero duration selection");
+    require(timeline.stepSpans()[0].cursorId==1 && timeline.stepSpans()[1].cursorId==0,"zero duration steps preserve selection order");
+    script.steps[0].duration=100;
+    script.steps[1].x=1100;
+    require(timeline.build(script,1000,0,{},error),"build future zero duration reuse");
+    require(timeline.cursorFrameAt(0,50).x==1000,"parked initial cursor must not jump to a future zero duration destination");
+}
+void testAutoMouseInheritance() {
+    const std::string json=R"({"version":1,"options":{"autoMouse":{"enabled":true,"spawn":[10,20],"maxCount":2}},"mice":[{"id":"a","options":{"autoMouse":{"overflow":"stopAdding"}},"steps":[{"action":"move","x":10,"y":20,"duration":0}]},{"id":"b","options":{"autoMouse":{"enabled":false}},"steps":[{"action":"move","x":10,"y":20,"duration":0}]}]})";
+    gjson::Value value; std::string error; Script script;
+    require(gjson::Parser(json).parse(value,error) && parseScript(value,script,error),"parse deep inherited automatic config");
+    require(checkSemantics(script).empty(),"inherited automatic config semantics");
+    const auto& automatic=script.mice[0].options.autoMouse;
+    require(automatic.enabled && automatic.spawn->x==10 && automatic.spawn->y==20 && automatic.maxCount==2 && !automatic.replaceOldest,"child overflow must preserve inherited enable, spawn and capacity");
+    Timeline a,b;
+    require(a.build(script.mice[0],1000,1000,{},error) && b.build(script.mice[1],1000,1000,{},error),"build independently enabled groups");
+    require(a.cursors().size()==2 && b.cursors().size()==1,"one group can disable inherited auto feature without affecting another");
+}
 LRESULT CALLBACK receiver(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ||
         msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg==WM_KEYDOWN || msg==WM_KEYUP) {
@@ -42,7 +116,7 @@ void testPinnedDrag(HWND a, HWND b) {
     received=copyEvents();
     require(!received.empty() && received[0].hwnd==b, "hover resumes hit testing");
 }
-int runScript(const std::string& exe, const std::string& json, const char* flags="", bool render=false) {
+int runScript(const std::string& exe, const std::string& json, const char* flags="", bool render=false, int visibleLimit=0) {
     std::ofstream("build/multi-runtime.json",std::ios::binary) << json;
     std::wstring command=utf8ToWide("\""+exe+"\" run build/multi-runtime.json "+(render?"":"--no-render ")+flags);
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
@@ -68,6 +142,7 @@ int runScript(const std::string& exe, const std::string& json, const char* flags
                 return TRUE;
             },reinterpret_cast<LPARAM>(&check));
             require(check.valid,"every cursor overlay must be transparent, topmost and non-activating");
+            if (visibleLimit) require(check.count<=visibleLimit,"automatic mouse overlays must obey group capacity");
             maximum=std::max(maximum,check.count);
         }
     }
@@ -79,6 +154,24 @@ int runScript(const std::string& exe, const std::string& json, const char* flags
     while (GetTickCount64()<drainUntil) { pumpMessages(); Sleep(2); }
     if (render) require(maximum>=2,"two visible cursor overlays must coexist");
     return static_cast<int>(code);
+}
+void testAutoMouseCli(const std::string& exe, HWND a, HWND b) {
+    RECT ar{},br{}; GetWindowRect(a,&ar); GetWindowRect(b,&br);
+    const int ax=ar.left+30,ay=ar.top+50,bx=br.left+30,by=br.top+50;
+    auto move=[](int x,int y) { return "{\"action\":\"move\",\"x\":"+std::to_string(x)+",\"y\":"+std::to_string(y)+",\"duration\":100}"; };
+    const std::string prefix="{\"version\":1,\"options\":{\"autoMouse\":{\"enabled\":true,\"spawn\":["+std::to_string(bx)+","+std::to_string(by)+"],\"maxCount\":2}},\"mice\":[{\"id\":\"group\",\"start\":["+std::to_string(ax)+","+std::to_string(ay)+"],\"steps\":[";
+    const std::string json=prefix+move(bx,by)+",{\"action\":\"click\"},"+move(ax,ay)+",{\"action\":\"click\"},{\"action\":\"wait\",\"ms\":150}]}]}";
+    clearEvents(); require(runScript(exe,json,"",true,2)==0,"automatic group rendered CLI");
+    std::vector<HWND> clicks;
+    for (const auto& event : copyEvents()) if(event.message==WM_LBUTTONDOWN) clicks.push_back(event.hwnd);
+    require(clicks==std::vector<HWND>{b,a},"clicks follow derived then reused initial cursor");
+    const std::string cancel=prefix+move(bx,by)+",{\"action\":\"down\"},{\"action\":\"wait\",\"ms\":1000},{\"action\":\"up\"}]}]}";
+    clearEvents(); require(runScript(exe,cancel,"--cancel-after 250")==130,"automatic derived cursor cancellation");
+    std::vector<UINT> buttons;
+    for (const auto& event : copyEvents()) if(event.message==WM_LBUTTONDOWN || event.message==WM_LBUTTONUP) {
+        require(event.hwnd==b,"derived input cleanup remains at its receiver"); buttons.push_back(event.message);
+    }
+    require(buttons==std::vector<UINT>{WM_LBUTTONDOWN,WM_LBUTTONUP},"cancel releases derived held mouse");
 }
 void testCli(const std::string& exe, HWND a, bool render=false) {
     RECT rect{}; GetWindowRect(a,&rect);
@@ -197,9 +290,13 @@ int main(int argc, char** argv) {
     try {
         require(a && b && separateThread,"create windows"); pumpMessages();
         testArbiter(); puts("PASS FIFO arbiter");
+        testAutoMouseTravel(); puts("PASS auto mouse spawn travel");
+        testAutoMouseGroups(); puts("PASS auto mouse selection, lifecycle, limits, ties and held inputs");
+        testAutoMouseInheritance(); puts("PASS automatic config inheritance and independent groups");
         if (argc>1) {
             testCli(argv[1],a); puts("PASS multi CLI"); testRuntime(argv[1],a,separateThread);
             testCli(argv[1],a,true); puts("PASS rendered cursors exclude every overlay from input");
+            testAutoMouseCli(argv[1],a,b); puts("PASS auto mouse rendered routing and cancellation");
         }
         testPinnedDrag(a,b); puts("PASS pinned drag");
         testUiaIdentity(a,separateThread);

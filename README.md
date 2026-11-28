@@ -108,3 +108,28 @@ build\gsim-cpp.exe run samples\multi-mouse.json
 pwsh tests/multi-mouse-validation.ps1
 pwsh tests/run-multi-mouse-tests.ps1
 ```
+
+## 自动鼠标组
+
+在根或单轨 `options` 启用 `autoMouse`，每个显式鼠标成为一个组的初始鼠标：
+
+```json
+"autoMouse": {
+  "enabled": true,
+  "spawn": [500, 450],
+  "maxCount": 8,
+  "overflow": "replaceOldest"
+}
+```
+
+每次显式 `move` 开始时比较组内全部存活鼠标及出现点到目标的欧几里得距离，最近的鼠标执行；出现点严格更近才生成新鼠标。相同距离优先当前执行者。后续点击、滚动、拖拽和键盘操作跟随选中鼠标，其他鼠标停留在原处；持有鼠标按钮或键盘按键时固定原执行者，全部释放后才允许切换。
+
+`maxCount` 默认 8、范围 1–16，包含初始鼠标。满组时 `replaceOldest` 淘汰最早生成的派生鼠标再创建；`stopAdding` 停止新增并使用最近的已有成员。初始鼠标不会被淘汰。默认关闭功能；启用时必须提供 `spawn`。根配置按字段继承，单轨可覆盖或关闭。
+
+```powershell
+build\gsim-cpp.exe run samples\auto-mouse.json --dry-run
+build\gsim-cpp.exe run samples\auto-mouse.json
+pwsh tests/auto-mouse-validation.ps1
+```
+
+纯移动示例演示生成、初始鼠标复用和满组淘汰。完整规则和实现说明见 [自动鼠标组](docs/auto-mouse-design.md)。

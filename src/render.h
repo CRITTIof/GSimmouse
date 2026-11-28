@@ -33,6 +33,7 @@ public:
 
     /// 绑定离屏画布（32bpp 自上而下 DIB）。
     void attachCanvas(HDC dc, void* bits);
+    void resetTrail() { trail_.clear(); lastTrailX_=-1.0e9; lastTrailY_=-1.0e9; }
     bool render(HDC dc, const Frame& frame, double timeMs,
                 const std::vector<const Ripple*>& ripples, const ScreenMetrics& screen,
                 SceneBounds& bounds, std::string& error);

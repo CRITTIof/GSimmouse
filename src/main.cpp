@@ -633,6 +633,11 @@ int runCommand(const Args& args) {
         std::cerr << "错误 " << issue.path << "：" << issue.message << "\n"; invalid=true;
     }
     if (invalid) return kExitInvalidScript;
+    if (script.mice.empty() && script.options.autoMouse.enabled) {
+        Script mouse=script;
+        mouse.id="initial";
+        script.mice.push_back(std::move(mouse));
+    }
     if (!script.mice.empty()) {
         if (args.command=="validate") {
             std::printf("脚本有效：%zu 只鼠标，预计 %.0fms（不含冲突等待）\n",script.mice.size(),estimateDurationMs(script));

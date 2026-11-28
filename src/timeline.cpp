@@ -31,7 +31,9 @@ bool Timeline::build(const Script& script, double startX, double startY,
     (void)error;
     startX_ = startX;
     startY_ = startY;
-    segments_.clear();
+    cursors_.clear();
+    CursorPath initial; initial.startX=initial.endX=startX; initial.startY=initial.endY=startY;
+    cursors_.push_back(initial);
     actions_.clear();
     ripples_.clear();
     stepSpans_.clear();
@@ -42,6 +44,8 @@ bool Timeline::build(const Script& script, double startX, double startY,
     rippleLifeMs_ = kDefaultRippleMs / speed;
 
     std::set<MouseButton> pressed;
+    std::set<std::string> pressedKeys;
+    std::size_t cursor=0;
     double time = 0.0;
     double x = startX;
     double y = startY;
@@ -62,10 +66,12 @@ bool Timeline::build(const Script& script, double startX, double startY,
         segment.phase = phase;
         segment.button = button;
         segment.easing = easing;
-        segments_.push_back(segment);
+        cursors_[cursor].segments.push_back(segment);
         time += duration;
         x = toX;
         y = toY;
+        cursors_[cursor].endX=x;
+        cursors_[cursor].endY=y;
     };
 
     auto addIdle = [&](double duration) {
@@ -87,6 +93,7 @@ bool Timeline::build(const Script& script, double startX, double startY,
         action.dx = deltaX;
         action.dy = deltaY;
         action.target = target;
+        action.cursorId = cursor;
         actions_.push_back(action);
     };
 
@@ -94,6 +101,50 @@ bool Timeline::build(const Script& script, double startX, double startY,
         const Step& step = script.steps[index];
         const double stepStart = time;
         const int stepIndex = static_cast<int>(index);
+
+        // 一个组只执行一条顺序时间轴，距离选择可确定性规划；冲突等待冻结整组。
+        const auto& automatic=options.autoMouse;
+        if (step.kind==Step::Kind::Move && automatic.enabled && pressed.empty() && pressedKeys.empty()) {
+            if (!automatic.spawn) { error="自动多鼠标缺少出现点"; return false; }
+            auto distance=[&](double px,double py) { return std::hypot(px-step.x,py-step.y); };
+            std::size_t nearest=cursor;
+            double best=distance(x,y);
+            std::size_t living=0;
+            for (std::size_t i=0;i<cursors_.size();++i) if (cursors_[i].visibleAt(time)) {
+                ++living;
+                const double candidate=distance(cursors_[i].endX,cursors_[i].endY);
+                if (candidate<best) { best=candidate; nearest=i; }
+            }
+            if (distance(automatic.spawn->x,automatic.spawn->y)<best) {
+                std::size_t slot=living;
+                bool create=living<static_cast<std::size_t>(automatic.maxCount);
+                if (create) {
+                    // 槽位只复用窗口资源，鼠标身份仍单调递增。
+                    for (slot=1;slot<static_cast<std::size_t>(automatic.maxCount);++slot) {
+                        bool used=false;
+                        for (const auto& path : cursors_) if (path.slot==slot && path.visibleAt(time)) { used=true; break; }
+                        if (!used) break;
+                    }
+                }
+                if (!create && automatic.replaceOldest) {
+                    // 输入全部释放才进入选择，所有派生鼠标此时均可安全卸载。
+                    for (std::size_t i=1;i<cursors_.size();++i) if (cursors_[i].visibleAt(time)) {
+                        slot=cursors_[i].slot; cursors_[i].retiredMs=time; create=true; break;
+                    }
+                }
+                if (create) {
+                    CursorPath generated;
+                    generated.slot=slot;
+                    generated.bornMs=time;
+                    generated.startX=generated.endX=automatic.spawn->x;
+                    generated.startY=generated.endY=automatic.spawn->y;
+                    cursors_.push_back(generated);
+                    nearest=cursors_.size()-1;
+                }
+            }
+            cursor=nearest;
+            x=cursors_[cursor].endX; y=cursors_[cursor].endY;
+        }
 
         auto targetPoint = [&](const std::optional<TargetSelector>& target) -> const PointI* {
             if (!target.has_value()) {
@@ -112,6 +163,8 @@ bool Timeline::build(const Script& script, double startX, double startY,
                     actions_.back().key = step.key;
                 };
                 keyAction(step.kind == Step::Kind::KeyUp ? ActionKind::KeyUp : ActionKind::KeyDown);
+                if (step.kind==Step::Kind::KeyDown) pressedKeys.insert(step.key.code);
+                if (step.kind==Step::Kind::KeyUp) pressedKeys.erase(step.key.code);
                 if (step.kind == Step::Kind::KeyPress) {
                     addIdle(scaled(step.holdMs.value_or(options.clickHoldMs)));
                     keyAction(ActionKind::KeyUp);
@@ -148,6 +201,7 @@ bool Timeline::build(const Script& script, double startX, double startY,
                     ripple.lifeMs = rippleLifeMs_;
                     ripple.scroll = false;
                     ripples_.push_back(ripple);
+                    cursors_[cursor].ripples.push_back(ripple);
 
                     if (target != nullptr) {
                         addAction(ActionKind::TargetActivate, time, x, y, step.button,
@@ -205,6 +259,7 @@ bool Timeline::build(const Script& script, double startX, double startY,
                 ripple.lifeMs = rippleLifeMs_;
                 ripple.scroll = false;
                 ripples_.push_back(ripple);
+                cursors_[cursor].ripples.push_back(ripple);
 
                 addAction(ActionKind::Move, time, x, y, step.button, false, 0, 0, std::nullopt);
                 addAction(ActionKind::ButtonDown, time, x, y, step.button, false, 0, 0,
@@ -252,6 +307,7 @@ bool Timeline::build(const Script& script, double startX, double startY,
                 ripple.lifeMs = rippleLifeMs_;
                 ripple.scroll = true;
                 ripples_.push_back(ripple);
+                cursors_[cursor].ripples.push_back(ripple);
 
                 addAction(ActionKind::Scroll, time, x, y, held, false, step.dx.value_or(0),
                           step.dy.value_or(0), target != nullptr ? step.target : std::nullopt);
@@ -269,11 +325,12 @@ bool Timeline::build(const Script& script, double startX, double startY,
         span.startMs = stepStart;
         span.endMs = time;
         span.description = describeStep(step, options);
+        span.cursorId = cursor;
         stepSpans_.push_back(span);
     }
 
     // 末尾补零时长片段，保证采样到最后一刻时状态是静止。
-    if (segments_.empty()) {
+    if (cursors_[cursor].segments.empty()) {
         addSegment(0.0, x, y, Phase::Idle, MouseButton::Left, Easing{});
     } else {
         Segment last;
@@ -284,7 +341,7 @@ bool Timeline::build(const Script& script, double startX, double startY,
         last.toX = x;
         last.toY = y;
         last.phase = Phase::Idle;
-        segments_.push_back(last);
+        cursors_[cursor].segments.push_back(last);
     }
 
     durationMs_ = time;
@@ -292,10 +349,21 @@ bool Timeline::build(const Script& script, double startX, double startY,
 }
 
 Frame Timeline::frameAt(double timeMs) const {
+    std::size_t cursor=0;
+    for (const auto& span : stepSpans_) {
+        if (span.startMs>timeMs) break;
+        cursor=span.cursorId;
+    }
+    return cursorFrameAt(cursor,timeMs);
+}
+
+Frame Timeline::cursorFrameAt(std::size_t cursor, double timeMs) const {
+    const auto& path=cursors_.at(cursor);
+    const auto& segments_=path.segments;
     Frame frame;
-    frame.x = startX_;
-    frame.y = startY_;
-    if (segments_.empty()) {
+    frame.x = path.startX;
+    frame.y = path.startY;
+    if (segments_.empty() || timeMs < segments_.front().startMs) {
         return frame;
     }
 
@@ -329,6 +397,7 @@ Frame Timeline::frameAt(double timeMs) const {
     frame.phase = segment.phase;
     frame.button = segment.button;
     frame.progress = progress;
+    if (time>segment.startMs+segment.durationMs) frame.phase=Phase::Idle;
     return frame;
 }
 
@@ -339,4 +408,10 @@ void Timeline::collectRipples(double timeMs, std::vector<const Ripple*>& out) co
             out.push_back(&ripple);
         }
     }
+}
+
+void Timeline::collectCursorRipples(std::size_t cursor, double timeMs, std::vector<const Ripple*>& out) const {
+    out.clear();
+    for (const auto& ripple : cursors_.at(cursor).ripples)
+        if (timeMs>=ripple.atMs && timeMs<ripple.atMs+ripple.lifeMs) out.push_back(&ripple);
 }
