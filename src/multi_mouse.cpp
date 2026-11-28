@@ -69,6 +69,7 @@ struct Track {
     std::vector<std::unique_ptr<CursorVisual>> visuals;
     std::size_t next=0;
     double time=0;
+    double lastRenderMs=-1.0e9;
     double launchMs=0;
     bool finished=false;
     bool waiting=false;
@@ -76,6 +77,10 @@ struct Track {
     std::string resource;
     std::vector<Action> held;
     int x=0, y=0;
+    std::vector<CursorPose> poseScratch;
+    std::vector<unsigned char> assignedScratch;
+    std::vector<std::optional<std::size_t>> mappingScratch;
+    std::vector<const Ripple*> rippleScratch;
     ~Track() { release(); }
 
     bool release() {
@@ -126,10 +131,14 @@ bool dispatch(Track& track, const Action& a, std::string& error) {
 
 bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
           SceneBounds& bounds, std::string& error) {
-    const auto poses=track.timeline.visualPosesAt(time);
+    auto& poses=track.poseScratch;
+    track.timeline.visualPosesAt(time,poses);
     if (poses.size()>track.visuals.size()) { error="鼠标动画窗口容量不足"; return false; }
-    std::vector<bool> assigned(poses.size(),false);
-    std::vector<std::optional<std::size_t>> mapping(track.visuals.size());
+    auto& assigned=track.assignedScratch;
+    assigned.assign(poses.size(),0);
+    auto& mapping=track.mappingScratch;
+    mapping.resize(track.visuals.size());
+    std::fill(mapping.begin(),mapping.end(),std::nullopt);
     // 先保留同身份窗口，再给新姿态分配空闲窗口，防止渐变期间反复清空轨迹。
     for (std::size_t v=0;v<track.visuals.size();++v)
         for (std::size_t p=0;p<poses.size();++p) if (track.visuals[v]->identity==poses[p].identity) { mapping[v]=p; assigned[p]=true; break; }
@@ -147,13 +156,15 @@ bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
         if (visual.identity!=pose.identity) visual.renderer.resetTrail();
         visual.identity=pose.identity;
         visual.pose=pose;
-        std::vector<const Ripple*> ripples;
+        auto& ripples=track.rippleScratch;
+        ripples.clear();
         if (pose.ripples) track.timeline.collectCursorRipples(pose.cursor,time,ripples);
         if (!visual.renderer.render(visual.canvas.dc(),pose.frame,time,ripples,screen,bounds,error)) return false;
         if (present && !visual.overlay->present(bounds.x,bounds.y,visual.renderer.canvasSize(),visual.renderer.canvasSize(),visual.canvas.bits())) {
             error="提交鼠标覆盖层失败（错误码 "+std::to_string(GetLastError())+"）"; return false;
         }
     }
+    if (present) track.lastRenderMs=time;
     return true;
 }
 
@@ -418,7 +429,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
                 continue;
             }
             done=done && complete;
-            if (options.render) {
+            if (options.render && (track->time-track->lastRenderMs>=1000.0/60.0)) {
                 SceneBounds bounds;
                 if (!draw(*track,track->time,screen,true,bounds,error)) { result=3; break; }
             }

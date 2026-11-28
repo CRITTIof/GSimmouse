@@ -199,10 +199,10 @@ void Renderer::updateTrail(const Frame& frame, double timeMs) {
     }
     const double cutoff = timeMs - 260.0;
     while (!trail_.empty() && trail_.front().timeMs < cutoff) {
-        trail_.erase(trail_.begin());
+        trail_.pop_front();
     }
     while (trail_.size() > 24) {
-        trail_.erase(trail_.begin());
+        trail_.pop_front();
     }
 }
 

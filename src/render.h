@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <string>
+#include <deque>
 #include <vector>
 
 #include "script.h"
@@ -74,7 +75,7 @@ private:
     Options options_;
     double cursorScale_ = 1.0;
     D2D1_RECT_F designBounds_{};
-    std::vector<TrailSample> trail_;
+    std::deque<TrailSample> trail_;
     double lastTrailX_ = -1.0e9;
     double lastTrailY_ = -1.0e9;
     HDC canvasDc_ = nullptr;

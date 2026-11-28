@@ -462,7 +462,13 @@ Frame Timeline::cursorFrameAt(std::size_t cursor, double timeMs) const {
 
 std::vector<CursorPose> Timeline::visualPosesAt(double time) const {
     std::vector<CursorPose> poses;
-    if (time<0 || (animations_.enabled && time>visualEndMs_)) return poses;
+    visualPosesAt(time, poses);
+    return poses;
+}
+
+void Timeline::visualPosesAt(double time, std::vector<CursorPose>& poses) const {
+    poses.clear();
+    if (time<0 || (animations_.enabled && time>visualEndMs_)) return;
     std::set<std::size_t> retiringSlots;
     // 同槽位仅保留最近一次卸载残影，零时间反复替换不会无限增加窗口。
     for (std::size_t i=cursors_.size();i-- >0;) {
@@ -488,7 +494,6 @@ std::vector<CursorPose> Timeline::visualPosesAt(double time) const {
     }
     // 稳定顺序使初始鼠标和主姿态优先获得窗口，复用时不会误接旧轨迹。
     std::sort(poses.begin(),poses.end(),[](const CursorPose& a,const CursorPose& b){return a.identity<b.identity;});
-    return poses;
 }
 
 void Timeline::collectRipples(double timeMs, std::vector<const Ripple*>& out) const {

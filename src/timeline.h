@@ -113,6 +113,7 @@ public:
     void collectCursorRipples(std::size_t cursor, double timeMs, std::vector<const Ripple*>& out) const;
     const std::vector<CursorPath>& cursors() const { return cursors_; }
     std::vector<CursorPose> visualPosesAt(double timeMs) const;
+    void visualPosesAt(double timeMs, std::vector<CursorPose>& out) const;
 
     const std::vector<Action>& actions() const { return actions_; }
     const std::vector<StepSpan>& stepSpans() const { return stepSpans_; }
