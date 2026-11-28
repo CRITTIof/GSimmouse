@@ -1,0 +1,1 @@
+{ "version": 1, "name": "边界：负坐标", "steps": [ { "action": "move", "x": -600, "y": 300, "duration": 0 }, { "action": "wait", "ms": 1000 } ] }

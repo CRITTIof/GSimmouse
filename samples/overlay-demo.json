@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "覆盖层渲染演示",
+  "options": { "easing": "easeInOutSine" },
+  "steps": [
+    { "action": "move", "x": 900, "y": 700, "duration": 4000, "label": "缓慢移动到屏幕中部" },
+    { "action": "wait", "ms": 3000, "label": "停住，便于截屏检查覆盖层" }
+  ]
+}

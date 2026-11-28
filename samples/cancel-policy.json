@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "取消：检测到真实输入就停",
+  "options": { "userActivity": "cancel" },
+  "steps": [
+    { "action": "wait", "ms": 20000 }
+  ]
+}

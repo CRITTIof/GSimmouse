@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "外观：Mouse01 造型 + 自定义配色",
+  "description": "使用 assets/Mouse01.svg 的有机造型，颜色改成橙金渐变；shape 可换回 classic",
+  "options": {
+    "speed": 0.9,
+    "trail": true,
+    "scale": 1.8,
+    "cursor": {
+      "shape": "mouse01",
+      "primary": "#FFB347",
+      "secondary": "#FF5E3A",
+      "outline": "#FFF3E0",
+      "outlineWidth": 1.6
+    }
+  },
+  "steps": [
+    { "action": "move", "x": 520, "y": 420, "duration": 700, "label": "橙金 Mouse01" },
+    { "action": "click" },
+    { "action": "move", "x": 1200, "y": 620, "duration": 700, "easing": "easeInOutCubic" },
+    { "action": "wait", "ms": 400 }
+  ]
+}

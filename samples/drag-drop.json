@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "拖拽：把文件从左侧拖到右侧",
+  "description": "按住左键沿缓动轨迹拖拽；拖拽过程会按帧补发移动消息，目标应用才能跟踪轨迹",
+  "options": { "trail": true },
+  "steps": [
+    { "action": "move", "x": 420, "y": 360, "duration": 500, "label": "移到起点" },
+    { "action": "drag", "to": [1040, 360], "duration": 900, "easing": "easeInOutSine", "label": "拖拽到终点" },
+    { "action": "wait", "ms": 300 },
+    { "action": "click", "label": "松开后再点一下" }
+  ]
+}

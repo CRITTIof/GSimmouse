@@ -1,0 +1,360 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gsimmouse.local/schema/script.schema.json",
+  "title": "GSimmouse 脚本",
+  "description": "声明式虚拟鼠标脚本。坐标为虚拟屏幕物理像素，原点为主显示器左上角。",
+  "type": "object",
+  "required": ["version", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1, "description": "协议版本，当前固定为 1" },
+    "name": { "type": "string", "maxLength": 120, "description": "脚本名，用于日志标题" },
+    "description": { "type": "string", "maxLength": 2000, "description": "可选说明" },
+    "options": { "$ref": "#/$defs/options" },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "description": "按顺序执行的动作列表",
+      "items": { "$ref": "#/$defs/step" }
+    }
+  },
+  "$defs": {
+    "backend": {
+      "type": "string",
+      "enum": ["auto", "wm", "uia", "cdp", "physical"],
+      "description": "执行后端；physical 会移动真实光标，默认禁止"
+    },
+    "button": {
+      "type": "string",
+      "enum": ["left", "right", "middle"],
+      "description": "鼠标按键"
+    },
+    "easing": {
+      "description": "动效曲线：预设名称，或 { type: cubicBezier, points: [x1, y1, x2, y2] }",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "linear",
+            "easeInQuad",
+            "easeOutQuad",
+            "easeInOutQuad",
+            "easeInCubic",
+            "easeOutCubic",
+            "easeInOutCubic",
+            "easeInOutSine"
+          ]
+        },
+        {
+          "type": "object",
+          "required": ["type", "points"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "cubicBezier" },
+            "points": {
+              "type": "array",
+              "description": "四个控制点：x1, y1, x2, y2；x 必须在 0–1 内以保证单调，y 允许 -1–2 以便做回弹",
+              "prefixItems": [
+                { "type": "number", "minimum": 0, "maximum": 1 },
+                { "type": "number", "minimum": -1, "maximum": 2 },
+                { "type": "number", "minimum": 0, "maximum": 1 },
+                { "type": "number", "minimum": -1, "maximum": 2 }
+              ],
+              "items": false,
+              "minItems": 4,
+              "maxItems": 4
+            }
+          }
+        }
+      ]
+    },
+    "point": {
+      "type": "array",
+      "description": "物理像素坐标 [x, y]，可为负（副屏在主屏左侧/上方时）",
+      "prefixItems": [
+        { "type": "integer" },
+        { "type": "integer" }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "speed": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 10,
+          "default": 1.0,
+          "description": "全局倍速，同时作用于动画、wait 与按住时长"
+        },
+        "backend": { "$ref": "#/$defs/backend", "default": "auto" },
+        "trail": { "type": "boolean", "default": true, "description": "是否绘制移动轨迹" },
+        "scale": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 3,
+          "default": 1.0,
+          "description": "虚拟光标图形缩放，不影响坐标"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.95,
+          "description": "光标不透明度"
+        },
+        "cursor": {
+          "type": "object",
+          "description": "光标外观：造型与配色",
+          "additionalProperties": false,
+          "properties": {
+            "shape": {
+              "type": "string",
+              "enum": ["classic", "mouse01"],
+              "default": "classic",
+              "description": "classic 经典箭头 / mouse01 有机造型（来自 assets/Mouse01.svg）"
+            },
+            "primary": {
+              "type": "string",
+              "pattern": "^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+              "default": "#4FD6FF",
+              "description": "渐变起点色，#RRGGBB 或 #AARRGGBB"
+            },
+            "secondary": {
+              "type": "string",
+              "pattern": "^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+              "default": "#0A6EC4",
+              "description": "渐变终点色"
+            },
+            "outline": {
+              "type": "string",
+              "pattern": "^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+              "default": "#FFFFFF",
+              "description": "描边色"
+            },
+            "outlineWidth": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 5,
+              "default": 1.4,
+              "description": "描边宽度（1 倍缩放下的像素）"
+            }
+          }
+        },
+        "easing": {
+          "$ref": "#/$defs/easing",
+          "default": "easeOutCubic",
+          "description": "默认动效曲线；步骤可以用自己的 easing 覆盖"
+        },
+        "userActivity": {
+          "type": "string",
+          "enum": ["ignore", "pause", "cancel"],
+          "default": "ignore",
+          "description": "检测到真实输入时的策略：ignore 并行继续 / pause 暂停 / cancel 取消"
+        },
+        "avoidUserCursor": {
+          "type": "boolean",
+          "default": false,
+          "description": "目标点附近有真实鼠标活动时暂缓注入，避免与用户抢同一个控件"
+        },
+        "conflictRadius": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 500,
+          "default": 64,
+          "description": "避让半径（像素），仅在 avoidUserCursor 开启时生效"
+        },
+        "stopOnError": {
+          "type": "boolean",
+          "default": true,
+          "description": "单步失败是否中止"
+        },
+        "clickHoldMs": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 2000,
+          "default": 60,
+          "description": "按下到抬起的默认时长（毫秒）"
+        },
+        "doubleClickIntervalMs": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 2000,
+          "default": 500,
+          "description": "双击两次点击的间隔（毫秒）"
+        },
+        "cdpPort": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 9222,
+          "description": "CDP 后端连接的本地调试端口（浏览器需以 --remote-debugging-port 启动）"
+        },
+        "cdpUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "只连接 URL 包含该文本的页面（多标签时用于挑选目标标签）"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "description": "元素级目标：按 AutomationId / Name（Windows）或 CSS 选择器（浏览器）定位，注入走元素语义",
+      "required": ["by", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "type": "string",
+          "enum": ["automationId", "name", "selector"],
+          "description": "automationId / name 需要 uia 后端；selector 需要 cdp 后端"
+        },
+        "value": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "window": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "只在标题包含该文本的窗口内查找（仅 UIA）"
+        }
+      }
+    },
+    "moveStep": {
+      "description": "移动虚拟光标到指定物理像素坐标",
+      "type": "object",
+      "required": ["action", "x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "const": "move" },
+        "label": { "type": "string", "maxLength": 80 },
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "duration": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60000,
+          "default": 400,
+          "description": "动画时长（毫秒），0 表示瞬移"
+        },
+        "easing": { "$ref": "#/$defs/easing", "default": "easeOutCubic" }
+      }
+    },
+    "clickStep": {
+      "description": "在当前光标位置点击（不移动光标）",
+      "type": "object",
+      "required": ["action"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "const": "click" },
+        "label": { "type": "string", "maxLength": 80 },
+        "button": { "$ref": "#/$defs/button", "default": "left" },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 1,
+          "description": "连击次数；2 表示双击"
+        },
+        "holdMs": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 2000,
+          "description": "单次按下时长；省略时取 options.clickHoldMs"
+        },
+        "target": { "$ref": "#/$defs/target" }
+      }
+    },
+    "downStep": {
+      "description": "在当前位置按下按钮（需与 up 配对）",
+      "type": "object",
+      "required": ["action"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "const": "down" },
+        "label": { "type": "string", "maxLength": 80 },
+        "button": { "$ref": "#/$defs/button", "default": "left" }
+      }
+    },
+    "upStep": {
+      "description": "在当前位置抬起按钮",
+      "type": "object",
+      "required": ["action"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "const": "up" },
+        "label": { "type": "string", "maxLength": 80 },
+        "button": { "$ref": "#/$defs/button", "default": "left" }
+      }
+    },
+    "dragStep": {
+      "description": "按住按钮拖拽到目标坐标，结束后自动抬起",
+      "type": "object",
+      "required": ["action", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "const": "drag" },
+        "label": { "type": "string", "maxLength": 80 },
+        "from": { "$ref": "#/$defs/point", "description": "起点，省略则为当前光标位置" },
+        "to": { "$ref": "#/$defs/point" },
+        "duration": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60000,
+          "default": 600,
+          "description": "按下后移动的时长（毫秒）"
+        },
+        "button": { "$ref": "#/$defs/button", "default": "left" },
+        "easing": { "$ref": "#/$defs/easing", "default": "easeOutCubic" }
+      }
+    },
+    "scrollStep": {
+      "description": "在当前光标位置滚动滚轮，单位为格（1 格 = 120）",
+      "type": "object",
+      "required": ["action"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "const": "scroll" },
+        "label": { "type": "string", "maxLength": 80 },
+        "dy": {
+          "type": "integer",
+          "minimum": -100,
+          "maximum": 100,
+          "description": "垂直格数，正数向上"
+        },
+        "dx": {
+          "type": "integer",
+          "minimum": -100,
+          "maximum": 100,
+          "description": "水平格数，正数向右"
+        },
+        "target": { "$ref": "#/$defs/target" }
+      },
+      "anyOf": [{ "required": ["dy"] }, { "required": ["dx"] }]
+    },
+    "waitStep": {
+      "description": "等待指定时长，受 speed 缩放",
+      "type": "object",
+      "required": ["action", "ms"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "const": "wait" },
+        "label": { "type": "string", "maxLength": 80 },
+        "ms": { "type": "number", "minimum": 0, "maximum": 600000 }
+      }
+    },
+    "step": {
+      "oneOf": [
+        { "$ref": "#/$defs/moveStep" },
+        { "$ref": "#/$defs/clickStep" },
+        { "$ref": "#/$defs/dragStep" },
+        { "$ref": "#/$defs/downStep" },
+        { "$ref": "#/$defs/upStep" },
+        { "$ref": "#/$defs/scrollStep" },
+        { "$ref": "#/$defs/waitStep" }
+      ]
+    }
+  }
+}

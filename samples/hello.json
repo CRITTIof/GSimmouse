@@ -1,0 +1,19 @@
+{
+  "$schema": "../schema/script.schema.json",
+  "version": 1,
+  "name": "演示：移动、点击、拖拽、滚动",
+  "description": "在 1920x1080 主屏上演示基础动作；实际坐标请按自己的屏幕调整",
+  "options": {
+    "speed": 1.0,
+    "trail": true,
+    "userActivity": "pause"
+  },
+  "steps": [
+    { "action": "move", "x": 420, "y": 300, "duration": 600, "label": "移动到目标按钮" },
+    { "action": "click", "label": "单击" },
+    { "action": "wait", "ms": 400, "label": "等待菜单出现" },
+    { "action": "drag", "to": [760, 520], "duration": 900, "label": "拖拽" },
+    { "action": "scroll", "dy": -3, "label": "向上滚动三格" },
+    { "action": "move", "x": 960, "y": 540, "duration": 500, "easing": "easeInOutSine", "label": "回到屏幕中央" }
+  ]
+}

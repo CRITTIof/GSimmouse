@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "连击：双击与三击",
+  "description": "双击会合成 WM_LBUTTONDBLCLK；三击发送两次连击消息，目标应用按自己的规则统计",
+  "options": { "speed": 1.0 },
+  "steps": [
+    { "action": "move", "x": 700, "y": 420, "duration": 400 },
+    { "action": "click", "count": 2, "label": "双击" },
+    { "action": "wait", "ms": 600 },
+    { "action": "click", "count": 3, "label": "三击" },
+    { "action": "wait", "ms": 300 }
+  ]
+}

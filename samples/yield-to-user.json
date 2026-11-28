@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "让行：用户一动手就暂停",
+  "description": "执行期间你移动鼠标或敲键盘，脚本会暂停；空闲半秒后继续。avoidUserCursor 还会在动作点附近有鼠标活动时先等你（默认策略 ignore 则是完全并行）",
+  "options": { "userActivity": "pause", "avoidUserCursor": true, "trail": true, "speed": 0.8 },
+  "steps": [
+    { "action": "move", "x": 500, "y": 400, "duration": 900, "label": "第一段" },
+    { "action": "wait", "ms": 600 },
+    { "action": "move", "x": 1200, "y": 400, "duration": 900, "label": "第二段" },
+    { "action": "wait", "ms": 600 },
+    { "action": "move", "x": 1200, "y": 700, "duration": 900, "label": "第三段" },
+    { "action": "wait", "ms": 600 },
+    { "action": "move", "x": 500, "y": 700, "duration": 900, "label": "第四段" }
+  ]
+}

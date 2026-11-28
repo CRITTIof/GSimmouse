@@ -1,0 +1,14 @@
+# 构建产物
+build/
+tests/*.exe
+tests/*.obj
+tests/cancel-out.txt
+*.bmp
+frame.bmp
+
+# 编辑器
+.vs/
+*.user
+
+*.obj
+cancel-out.txt

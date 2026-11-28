@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "滚动：分页浏览",
+  "description": "移动到内容区域后向上滚动三格，停顿，再滚动三格，最后回滚一点",
+  "options": { "speed": 1.2 },
+  "steps": [
+    { "action": "move", "x": 960, "y": 520, "duration": 400 },
+    { "action": "scroll", "dy": -3, "label": "向上三格" },
+    { "action": "wait", "ms": 500 },
+    { "action": "scroll", "dy": -3, "label": "再向上三格" },
+    { "action": "wait", "ms": 500 },
+    { "action": "scroll", "dy": 2, "label": "回滚两格" }
+  ]
+}

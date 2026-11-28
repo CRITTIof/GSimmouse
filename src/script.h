@@ -1,0 +1,150 @@
+//! 脚本模型：与 `schema/script.schema.json` 一一对应的强类型表示。
+//!
+//! JSON 的合法性由 Schema 校验负责；这里只做"校验通过之后"的取值与默认值，
+//! 避免在解析层重复抄一套规则。
+
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "json.h"
+#include "schema.h"
+#include "win32.h"
+
+enum class BackendKind { Auto, Wm, Uia, Cdp, Physical };
+enum class UserActivityPolicy { Ignore, Pause, Cancel };
+enum class CursorShape { Mouse01 };
+enum class TargetBy { AutomationId, Name, Selector };
+
+enum class EasingPreset {
+    Linear,
+    EaseInQuad,
+    EaseOutQuad,
+    EaseInOutQuad,
+    EaseInCubic,
+    EaseOutCubic,
+    EaseInOutCubic,
+    EaseInOutSine,
+};
+
+struct Easing {
+    EasingPreset preset = EasingPreset::EaseOutCubic;
+    bool custom = false;
+    double x1 = 0.0;
+    double y1 = 0.0;
+    double x2 = 0.0;
+    double y2 = 0.0;
+
+    double evaluate(double t) const;
+};
+
+struct Rgba {
+    unsigned char r = 255;
+    unsigned char g = 255;
+    unsigned char b = 255;
+    unsigned char a = 255;
+};
+
+struct PointI {
+    int x = 0;
+    int y = 0;
+};
+
+struct TargetSelector {
+    TargetBy by = TargetBy::AutomationId;
+    std::string value;
+    std::string window;
+    bool isWeb() const { return by == TargetBy::Selector; }
+};
+
+struct CursorAppearance {
+    CursorShape shape = CursorShape::Mouse01;
+    Rgba primary{0x4F, 0xD6, 0xFF, 255};
+    Rgba secondary{0x0A, 0x6E, 0xC4, 255};
+    Rgba outline{255, 255, 255, 255};
+    double outlineWidth = 1.4;
+};
+
+struct Options {
+    double speed = 1.0;
+    BackendKind backend = BackendKind::Auto;
+    Easing easing;
+    bool trail = true;
+    double scale = 1.0;
+    double opacity = 0.95;
+    CursorAppearance cursor;
+    UserActivityPolicy userActivity = UserActivityPolicy::Ignore;
+    bool avoidUserCursor = false;
+    int conflictRadius = 64;
+    bool stopOnError = true;
+    double clickHoldMs = 60.0;
+    double doubleClickIntervalMs = 500.0;
+    int cdpPort = 9222;
+    std::optional<std::string> cdpUrl;
+};
+
+struct Step {
+    enum class Kind { Move, Click, Down, Up, Drag, Scroll, Wait };
+
+    Kind kind = Kind::Move;
+    std::string label;
+
+    // move / drag 起点
+    int x = 0;
+    int y = 0;
+    double duration = 400.0;
+    std::optional<Easing> easing;
+
+    // click / down / up
+    MouseButton button = MouseButton::Left;
+    int count = 1;
+    std::optional<double> holdMs;
+
+    // target（click / scroll）
+    std::optional<TargetSelector> target;
+
+    // drag
+    std::optional<PointI> from;
+    PointI to;
+    double dragDuration = 600.0;
+
+    // scroll
+    std::optional<int> dx;
+    std::optional<int> dy;
+
+    // wait
+    double ms = 0.0;
+};
+
+struct Script {
+    int version = 1;
+    std::string name;
+    std::string description;
+    Options options;
+    std::vector<Step> steps;
+};
+
+/// 从已通过 Schema 校验的 JSON 构造强类型脚本。
+bool parseScript(const gjson::Value& document, Script& script, std::string& error);
+
+/// 跨步骤语义校验（down/up 配对、时长、目标与后端冲突等）。
+std::vector<SchemaIssue> checkSemantics(const Script& script);
+
+/// 根据脚本内容决定实际后端（auto 时）。
+BackendKind chooseBackend(const Script& script);
+
+/// 把枚举转换成脚本里的 camelCase 名字。
+const char* backendName(BackendKind backend);
+const char* buttonName(MouseButton button);
+const char* easingName(const Easing& easing);
+
+/// 脚本名义总时长（毫秒，已按倍速缩放）。
+double estimateDurationMs(const Script& script);
+
+/// 解析 `#RRGGBB` / `#AARRGGBB`。
+bool parseColor(const std::string& text, Rgba& out);
+
+/// 步骤的人类可读描述，用于日志。
+std::string describeStep(const Step& step, const Options& options);

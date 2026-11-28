@@ -1,0 +1,678 @@
+//! GSimmouse C++ CLI：validate / run / backends。
+//!
+//! 与 C# CLI 共用同一份脚本协议与示例；渲染用系统 Direct2D，
+//! 输入走 PostMessage / UIA / CDP，不移动真实光标。
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "backends.h"
+#include "json.h"
+#include "mouse01_svg.inc"
+#include "render.h"
+#include "schema.h"
+#include "script.h"
+#include "svg.h"
+#include "timeline.h"
+#include "win32.h"
+
+namespace {
+
+constexpr int kExitSuccess = 0;
+constexpr int kExitInvalidScript = 2;
+constexpr int kExitExecutionFailed = 3;
+constexpr int kExitEnvironment = 4;
+constexpr int kExitCancelled = 130;
+
+struct Args {
+    std::string command;
+    std::string scriptPath;
+    bool dryRun = false;
+    bool noRender = false;
+    bool allowPhysical = false;
+    bool noTrail = false;
+    std::optional<std::string> backend;
+    std::optional<double> speed;
+    std::optional<double> scale;
+    std::optional<double> opacity;
+    std::optional<std::string> userActivity;
+    std::optional<int> cdpPort;
+    int cancelAfterMs = -1;  // 测试用：到点模拟一次取消
+    std::string snapshot;
+};
+
+std::atomic<bool> g_cancelRequested{false};
+
+BOOL WINAPI consoleCtrlHandler(DWORD type) {
+    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
+        g_cancelRequested.store(true);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+const char* usage() {
+    return "用法：gsim-cpp <命令> [参数]\n"
+           "\n"
+           "命令：\n"
+           "  validate <脚本.json>   校验脚本（Schema + 语义）\n"
+           "  run <脚本.json>        执行脚本\n"
+           "  backends               显示虚拟屏幕与后端可用性\n"
+           "\n"
+           "run 选项：\n"
+           "  --dry-run              只打印计划，不注入\n"
+           "  --no-render            不创建覆盖窗口\n"
+           "  --backend <名字>       wm / uia / cdp / auto\n"
+           "  --speed <倍速>         覆盖 options.speed\n"
+           "  --scale <0.5-3>        覆盖光标缩放（不影响坐标）\n"
+           "  --opacity <0-1>        覆盖光标不透明度\n"
+           "  --user-activity <策略> ignore / pause / cancel\n"
+           "  --cdp-port <端口>      覆盖 options.cdpPort\n"
+           "  --no-trail             关闭移动轨迹\n"
+           "  --allow-physical       允许 physical 后端（本原型未实现）\n"
+           "  --snapshot <文件.bmp>  渲染中间帧并保存，不执行\n"
+           "  -h, --help             显示帮助";
+}
+
+bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
+    std::vector<std::string> positional;
+    for (int i = 1; i < argc; ++i) {
+        const std::string argument = argv[i];
+        auto value = [&](const char* flag, std::string& out) -> bool {
+            if (i + 1 >= argc) {
+                error = std::string("参数 ") + flag + " 缺少取值";
+                return false;
+            }
+            out = argv[++i];
+            return true;
+        };
+
+        if (argument == "-h" || argument == "--help") {
+            std::cout << usage() << "\n";
+            std::exit(0);
+        } else if (argument == "--dry-run") {
+            args.dryRun = true;
+        } else if (argument == "--no-render") {
+            args.noRender = true;
+        } else if (argument == "--allow-physical") {
+            args.allowPhysical = true;
+        } else if (argument == "--no-trail") {
+            args.noTrail = true;
+        } else if (argument == "--backend") {
+            std::string text;
+            if (!value("--backend", text)) return false;
+            args.backend = text;
+        } else if (argument == "--speed") {
+            std::string text;
+            if (!value("--speed", text)) return false;
+            args.speed = std::atof(text.c_str());
+        } else if (argument == "--scale") {
+            std::string text;
+            if (!value("--scale", text)) return false;
+            args.scale = std::atof(text.c_str());
+        } else if (argument == "--opacity") {
+            std::string text;
+            if (!value("--opacity", text)) return false;
+            args.opacity = std::atof(text.c_str());
+        } else if (argument == "--user-activity") {
+            std::string text;
+            if (!value("--user-activity", text)) return false;
+            args.userActivity = text;
+        } else if (argument == "--cdp-port") {
+            std::string text;
+            if (!value("--cdp-port", text)) return false;
+            args.cdpPort = std::atoi(text.c_str());
+        } else if (argument == "--cancel-after") {
+            std::string text;
+            if (!value("--cancel-after", text)) return false;
+            args.cancelAfterMs = std::atoi(text.c_str());
+        } else if (argument == "--snapshot") {
+            if (!value("--snapshot", args.snapshot)) return false;
+        } else if (!argument.empty() && argument[0] == '-') {
+            error = "未知参数 " + argument + "\n\n" + usage();
+            return false;
+        } else {
+            positional.push_back(argument);
+        }
+    }
+
+    if (positional.empty()) {
+        error = usage();
+        return false;
+    }
+    const std::string first = positional[0];
+    if (first == "validate" || first == "run" || first == "backends") {
+        args.command = first;
+        if (first == "backends") {
+            if (positional.size() > 1) {
+                error = "backends 不接受脚本路径";
+                return false;
+            }
+        } else if (positional.size() < 2) {
+            error = std::string(first) + " 需要脚本路径";
+            return false;
+        } else {
+            args.scriptPath = positional[1];
+        }
+    } else {
+        // 与 C# 一致：直接给脚本路径等价于 run。
+        args.command = "run";
+        args.scriptPath = first;
+    }
+    return true;
+}
+
+bool readFile(const std::string& path, std::string& text, std::string& error) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        error = "读不到脚本 " + path;
+        return false;
+    }
+    text.assign((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    return true;
+}
+
+std::string svgPathData(const std::string& svg) {
+    const std::size_t start = svg.find("d=\"");
+    if (start == std::string::npos) {
+        return {};
+    }
+    const std::size_t from = start + 3;
+    const std::size_t end = svg.find('"', from);
+    if (end == std::string::npos) {
+        return {};
+    }
+    return svg.substr(from, end - from);
+}
+
+bool loadDocument(const Args& args, gjson::Value& document, Script& script, int& exitCode) {
+    std::string text;
+    std::string error;
+    if (!readFile(args.scriptPath, text, error)) {
+        std::cerr << "错误：" << error << "\n";
+        exitCode = kExitEnvironment;
+        return false;
+    }
+
+    if (!gjson::Parser(text).parse(document, error)) {
+        std::cerr << "错误：" << error << "\n";
+        exitCode = kExitInvalidScript;
+        return false;
+    }
+
+    std::vector<SchemaIssue> issues;
+    validateWithSchema(document, issues);
+    bool hasError = false;
+    for (const SchemaIssue& issue : issues) {
+        std::cerr << (issue.error ? "错误 " : "警告 ") << issue.path << "：" << issue.message
+                  << "\n";
+        hasError = hasError || issue.error;
+    }
+    if (hasError) {
+        exitCode = kExitInvalidScript;
+        return false;
+    }
+
+    if (!parseScript(document, script, error)) {
+        std::cerr << "错误：" << error << "\n";
+        exitCode = kExitInvalidScript;
+        return false;
+    }
+
+    const std::vector<SchemaIssue> semantic = checkSemantics(script);
+    for (const SchemaIssue& issue : semantic) {
+        std::cerr << (issue.error ? "错误 " : "警告 ") << issue.path << "：" << issue.message
+                  << "\n";
+        hasError = hasError || issue.error;
+    }
+    if (hasError) {
+        exitCode = kExitInvalidScript;
+        return false;
+    }
+    return true;
+}
+
+void describePlan(const Script& script, const Timeline& timeline, BackendKind kind) {
+    std::cout << "== 脚本：" << script.name << "\n";
+    std::cout << "== 后端：" << backendName(kind) << "，时长 "
+              << static_cast<long long>(timeline.durationMs()) << "ms，共 "
+              << script.steps.size() << " 步\n";
+    for (const StepSpan& span : timeline.stepSpans()) {
+        std::printf("  [%6.0fms] %s\n", span.startMs, span.description.c_str());
+    }
+}
+
+double cursorDistance(int ax, int ay, int bx, int by) {
+    const double dx = ax - bx;
+    const double dy = ay - by;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+/// 执行时间轴；返回退出码。
+int execute(const Script& script, const Timeline& timeline, Backend* backend, bool render,
+            const std::string& snapshotPath, int cancelAfterMs) {
+    const ScreenMetrics screen = virtualScreen();
+
+    SvgPath svgPath;
+    std::string error;
+    if (!parseSvgPath(svgPathData(kMouseSvg), svgPath, error)) {
+        std::cerr << "错误：内置光标 SVG 解析失败：" << error << "\n";
+        return kExitEnvironment;
+    }
+
+    Renderer renderer;
+    if (!renderer.initialize(svgPath, script.options, error)) {
+        std::cerr << "错误：" << error << "\n";
+        return kExitEnvironment;
+    }
+
+    Canvas canvas;
+    if (!canvas.create(renderer.canvasSize(), renderer.canvasSize(), error)) {
+        std::cerr << "错误：" << error << "\n";
+        return kExitEnvironment;
+    }
+    renderer.attachCanvas(canvas.dc(), canvas.bits());
+
+    LayeredWindow overlay;
+    if (render) {
+        if (!overlay.create(renderer.canvasSize(), renderer.canvasSize(),
+                            L"GSimmouse C++ 虚拟光标", error)) {
+            std::cerr << "错误：无法创建覆盖窗口：" << error << "\n";
+            std::cerr << "可加 --no-render 在不显示光标的情况下执行。\n";
+            return kExitEnvironment;
+        }
+        if (backend != nullptr) {
+            backend->excludeWindow(overlay.hwnd());
+        }
+    }
+
+    if (!snapshotPath.empty()) {
+        const double at = timeline.durationMs() * 0.5;
+        SceneBounds bounds;
+        // 从 0 走到目标时刻，让轨迹先积累起来，快照才是真实观感。
+        for (double t = 0.0; t <= at; t += 16.667) {
+            const Frame stepFrame = timeline.frameAt(t);
+            std::vector<const Ripple*> stepRipples;
+            timeline.collectRipples(t, stepRipples);
+            if (!renderer.render(canvas.dc(), stepFrame, t, stepRipples, screen, bounds, error)) {
+                std::cerr << "错误：" << error << "\n";
+                return kExitEnvironment;
+            }
+        }
+        const Frame frame = timeline.frameAt(at);
+        std::vector<const Ripple*> ripples;
+        timeline.collectRipples(at, ripples);
+        if (!renderer.render(canvas.dc(), frame, at, ripples, screen, bounds, error)) {
+            std::cerr << "错误：" << error << "\n";
+            return kExitEnvironment;
+        }
+        if (!renderer.saveSnapshot(snapshotPath, bounds, error)) {
+            std::cerr << "错误：" << error << "\n";
+            return kExitEnvironment;
+        }
+        std::cout << "== 快照已写入：" << snapshotPath << "（" << bounds.width << "x"
+                  << bounds.height << "）\n";
+        return kExitSuccess;
+    }
+
+    const POINT cursorBefore = cursorPosition();
+    const HWND foregroundBefore = foregroundWindow();
+    uint32_t lastTick = lastInputTick();
+
+    const auto startClock = std::chrono::steady_clock::now();
+    const double frameMs = 1000.0 / 60.0;
+    double pausedTotalMs = 0.0;
+    bool paused = false;
+    auto pauseStart = startClock;
+    auto lastInputAt = startClock - std::chrono::seconds(10);
+    std::vector<bool> fired(timeline.actions().size(), false);
+    std::size_t reportedSteps = 0;
+    long long frames = 0;
+    double totalWorkMs = 0.0;
+    bool cancelled = false;
+    bool failed = false;
+
+    auto elapsedMs = [&](std::chrono::steady_clock::time_point now) {
+        const double raw =
+            std::chrono::duration<double, std::milli>(now - startClock).count();
+        return raw - pausedTotalMs;
+    };
+
+    while (true) {
+        const auto now = std::chrono::steady_clock::now();
+        const double elapsed = elapsedMs(now);
+        if (elapsed > timeline.durationMs() + 250.0) {
+            break;
+        }
+        if (g_cancelRequested.load() ||
+            (cancelAfterMs >= 0 && elapsed >= static_cast<double>(cancelAfterMs))) {
+            cancelled = true;
+            break;
+        }
+
+        // 用户活动：PostMessage 不会更新 GetLastInputInfo，这里只统计真实输入。
+        const uint32_t tick = lastInputTick();
+        const bool newInput = tick != lastTick;
+        if (newInput) {
+            lastTick = tick;
+            lastInputAt = now;
+        }
+
+        if (script.options.userActivity == UserActivityPolicy::Cancel && newInput) {
+            cancelled = true;
+            break;
+        }
+        if (script.options.userActivity == UserActivityPolicy::Pause && !paused && newInput) {
+            paused = true;
+            pauseStart = now;
+        }
+        if (paused) {
+            const double idleMs =
+                std::chrono::duration<double, std::milli>(now - lastInputAt).count();
+            if (idleMs > 500.0) {
+                paused = false;
+                pausedTotalMs +=
+                    std::chrono::duration<double, std::milli>(now - pauseStart).count();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            continue;
+        }
+
+        const auto workStart = std::chrono::steady_clock::now();
+        const double time = std::min(elapsed, timeline.durationMs());
+        const Frame frame = timeline.frameAt(time);
+        std::vector<const Ripple*> ripples;
+        timeline.collectRipples(time, ripples);
+
+        if (render || !snapshotPath.empty()) {
+            SceneBounds bounds;
+            if (!renderer.render(canvas.dc(), frame, time, ripples, screen, bounds, error)) {
+                std::cerr << "错误：" << error << "\n";
+                failed = true;
+                break;
+            }
+            if (render) {
+                if (!overlay.present(bounds.x, bounds.y, renderer.canvasSize(),
+                                     renderer.canvasSize(), canvas.bits())) {
+                    std::cerr << "错误：UpdateLayeredWindowIndirect 失败（错误码 "
+                              << GetLastError() << "）\n";
+                    failed = true;
+                    break;
+                }
+            }
+        }
+
+        // 先提交画面，再执行同一时刻到期的输入。
+        for (std::size_t i = 0; i < timeline.actions().size(); ++i) {
+            const Action& action = timeline.actions()[i];
+            if (fired[i] || action.atMs > elapsed) {
+                continue;
+            }
+            fired[i] = true;
+            if (backend == nullptr) {
+                continue;
+            }
+
+            // 动作点附近有真实操作时稍等，避免和用户抢同一个控件。
+            if (script.options.avoidUserCursor) {
+                const auto waitStart = std::chrono::steady_clock::now();
+                while (std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - lastInputAt)
+                           .count() < 500.0 &&
+                       cursorDistance(cursorPosition().x, cursorPosition().y, action.x,
+                                      action.y) < script.options.conflictRadius &&
+                       std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - waitStart)
+                               .count() < 2000.0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+            }
+
+            bool ok = true;
+            switch (action.kind) {
+                case ActionKind::Move:
+                    ok = backend->move(action.x, action.y, action.buttonsMask, error);
+                    break;
+                case ActionKind::ButtonDown:
+                    ok = backend->buttonDown(action.x, action.y, action.button,
+                                             action.multiClick, error);
+                    break;
+                case ActionKind::ButtonUp:
+                    ok = backend->buttonUp(action.x, action.y, action.button, error);
+                    break;
+                case ActionKind::Scroll:
+                    ok = action.target.has_value()
+                             ? backend->scrollTarget(*action.target, action.dx, action.dy, error)
+                             : backend->scroll(action.x, action.y, action.dx, action.dy, error);
+                    break;
+                case ActionKind::TargetActivate:
+                    ok = action.target.has_value()
+                             ? backend->activateTarget(*action.target, action.button,
+                                                       action.multiClick, error)
+                             : false;
+                    break;
+            }
+            if (!ok) {
+                std::cerr << "错误：步骤 " << (action.stepIndex + 1) << " 注入失败：" << error
+                          << "\n";
+                failed = true;
+                break;
+            }
+        }
+        if (failed) {
+            break;
+        }
+
+        totalWorkMs += std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - workStart)
+                           .count();
+        pumpMessages();
+
+        while (reportedSteps < timeline.stepSpans().size() &&
+               timeline.stepSpans()[reportedSteps].endMs <= elapsed) {
+            const StepSpan& span = timeline.stepSpans()[reportedSteps];
+            std::printf("  步骤 %zu ✓ %s\n", reportedSteps + 1, span.description.c_str());
+            ++reportedSteps;
+        }
+
+        ++frames;
+        const auto deadline =
+            startClock + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                             std::chrono::duration<double, std::milli>(frames * frameMs +
+                                                                       pausedTotalMs));
+        std::this_thread::sleep_until(deadline);
+    }
+
+    if (cancelled) {
+        std::cout << "已取消。\n";
+        return kExitCancelled;
+    }
+    if (failed) {
+        return kExitExecutionFailed;
+    }
+
+    const POINT cursorAfter = cursorPosition();
+    const HWND foregroundAfter = foregroundWindow();
+    const double totalMs = std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - startClock)
+                               .count();
+    std::printf("== 完成：%lld 帧，平均 %.2fms/帧（渲染+提交 %.2fms），真实光标 (%ld, %ld) -> (%ld, %ld) %s，前台窗口 %s\n", frames,
+                totalMs / std::max<long long>(frames, 1),
+                totalWorkMs / std::max<long long>(frames, 1),
+                cursorBefore.x, cursorBefore.y, cursorAfter.x, cursorAfter.y,
+                (cursorBefore.x == cursorAfter.x && cursorBefore.y == cursorAfter.y)
+                    ? "未改变"
+                    : "有变化（可能来自用户操作）",
+                foregroundBefore == foregroundAfter ? "未改变" : "有变化");
+    return kExitSuccess;
+}
+
+int runCommand(const Args& args) {
+    gjson::Value document;
+    Script script;
+    int exitCode = kExitSuccess;
+    if (!loadDocument(args, document, script, exitCode)) {
+        return exitCode;
+    }
+
+    if (!args.backend.has_value() || *args.backend == "auto") {
+        script.options.backend = BackendKind::Auto;
+    } else if (*args.backend == "wm") {
+        script.options.backend = BackendKind::Wm;
+    } else if (*args.backend == "uia") {
+        script.options.backend = BackendKind::Uia;
+    } else if (*args.backend == "cdp") {
+        script.options.backend = BackendKind::Cdp;
+    } else if (*args.backend == "physical") {
+        script.options.backend = BackendKind::Physical;
+    } else {
+        std::cerr << "错误：未知后端 " << *args.backend << "\n";
+        return kExitInvalidScript;
+    }
+    if (args.speed.has_value()) {
+        script.options.speed = std::clamp(*args.speed, 0.1, 10.0);
+    }
+    if (args.noTrail) {
+        script.options.trail = false;
+    }
+    if (args.scale.has_value()) {
+        script.options.scale = std::clamp(*args.scale, 0.5, 3.0);
+    }
+    if (args.opacity.has_value()) {
+        script.options.opacity = std::clamp(*args.opacity, 0.0, 1.0);
+    }
+    if (args.userActivity.has_value()) {
+        if (*args.userActivity == "pause") {
+            script.options.userActivity = UserActivityPolicy::Pause;
+        } else if (*args.userActivity == "cancel") {
+            script.options.userActivity = UserActivityPolicy::Cancel;
+        } else {
+            script.options.userActivity = UserActivityPolicy::Ignore;
+        }
+    }
+    if (args.cdpPort.has_value()) {
+        script.options.cdpPort = *args.cdpPort;
+    }
+
+    const BackendKind kind = chooseBackend(script);
+    if (args.command == "validate") {
+        std::cout << "脚本有效：" << script.steps.size() << " 步，预计 "
+                  << static_cast<long long>(estimateDurationMs(script)) << "ms，后端 "
+                  << backendName(kind) << "\n";
+        return kExitSuccess;
+    }
+
+    const bool hasTargets = std::any_of(
+        script.steps.begin(), script.steps.end(),
+        [](const Step& step) { return step.target.has_value(); });
+
+    std::unique_ptr<Backend> backend;
+    std::string error;
+    if (!args.dryRun || hasTargets) {
+        if (kind == BackendKind::Physical && !args.allowPhysical) {
+            std::cerr << "错误：physical 后端会移动真实光标，需显式 --allow-physical\n";
+            return kExitEnvironment;
+        }
+        backend = createBackend(kind, script.options, error);
+        if (backend == nullptr) {
+            std::cerr << "错误：无法创建 " << backendName(kind) << " 后端：" << error << "\n";
+            return kExitEnvironment;
+        }
+    }
+
+    std::map<int, PointI> targetPoints;
+    for (std::size_t i = 0; i < script.steps.size(); ++i) {
+        const Step& step = script.steps[i];
+        if (!step.target.has_value()) {
+            continue;
+        }
+        if (backend == nullptr) {
+            std::cerr << "错误：步骤 " << (i + 1) << " 使用了元素目标，但当前后端不支持\n";
+            return kExitExecutionFailed;
+        }
+        PointI point;
+        std::string detail;
+        if (!backend->resolveTarget(*step.target, point, detail)) {
+            std::cerr << "错误：步骤 " << (i + 1) << " 的元素目标无法定位：" << detail << "\n";
+            return kExitExecutionFailed;
+        }
+        targetPoints[static_cast<int>(i)] = point;
+        std::cout << "== 已解析步骤 " << (i + 1) << " 的元素目标：(" << point.x << ", "
+                  << point.y << ")\n";
+    }
+
+    const ScreenMetrics screen = virtualScreen();
+    const double startX = screen.x + screen.width / 2.0;
+    const double startY = screen.y + screen.height / 2.0;
+
+    Timeline timeline;
+    if (!timeline.build(script, startX, startY, targetPoints, error)) {
+        std::cerr << "错误：" << error << "\n";
+        return kExitInvalidScript;
+    }
+
+    describePlan(script, timeline, kind);
+
+    if (args.dryRun) {
+        std::cout << "演练完成：未产生任何输入。\n";
+        return kExitSuccess;
+    }
+
+    return execute(script, timeline, backend.get(), !args.noRender, args.snapshot,
+                   args.cancelAfterMs);
+}
+
+int backendsCommand() {
+    const ScreenMetrics screen = virtualScreen();
+    std::printf("虚拟屏幕：%dx%d @ (%d, %d)\n", screen.width, screen.height, screen.x, screen.y);
+    std::printf("wm：可用（PostMessage，坐标命中）\n");
+
+    UiaBackend uia;
+    std::printf("uia：%s\n", uia.name() != nullptr ? "可用（UI Automation COM）" : "不可用");
+    std::printf("cdp：需要浏览器以 --remote-debugging-port=9222 启动，并打开目标网页\n");
+    return kExitSuccess;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    // 必须先声明 Per-Monitor V2：脚本坐标是物理像素，晚于窗口创建会拿到 DIP 虚拟化坐标。
+    setDpiAware();
+    SetConsoleCtrlHandler(consoleCtrlHandler, TRUE);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    Args args;
+    std::string error;
+    if (!parseArgs(argc, argv, args, error)) {
+        std::cerr << "错误：" << error << "\n";
+        CoUninitialize();
+        return kExitInvalidScript;
+    }
+
+    int exitCode = kExitSuccess;
+    if (args.command == "backends") {
+        exitCode = backendsCommand();
+    } else {
+        exitCode = runCommand(args);
+    }
+
+    SetConsoleCtrlHandler(consoleCtrlHandler, FALSE);
+    CoUninitialize();
+    return exitCode;
+}

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "name": "动效曲线：预设与自定义",
+  "description": "依次使用四种曲线：默认预设、回弹、快速起手、自定义线性；便于对比手感。曲线可写在 options.easing（全局）或单个 move/drag 上（覆盖）",
+  "options": { "speed": 0.8, "trail": true, "easing": "easeInOutCubic" },
+  "steps": [
+    { "action": "move", "x": 400, "y": 300, "duration": 800, "label": "全局曲线 easeInOutCubic" },
+    {
+      "action": "move",
+      "x": 1200,
+      "y": 300,
+      "duration": 800,
+      "label": "回弹曲线",
+      "easing": { "type": "cubicBezier", "points": [0.34, 1.56, 0.64, 1] }
+    },
+    {
+      "action": "move",
+      "x": 1200,
+      "y": 650,
+      "duration": 700,
+      "label": "快速起手",
+      "easing": { "type": "cubicBezier", "points": [0.1, 0.9, 0.2, 1] }
+    },
+    {
+      "action": "move",
+      "x": 400,
+      "y": 650,
+      "duration": 700,
+      "label": "自定义线性",
+      "easing": { "type": "cubicBezier", "points": [0, 0, 1, 1] }
+    }
+  ]
+}

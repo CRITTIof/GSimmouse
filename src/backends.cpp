@@ -1,0 +1,895 @@
+#include "backends.h"
+
+#include <windows.h>
+#include <ole2.h>
+#include <processthreadsapi.h>
+#include <securitybaseapi.h>
+#include <winhttp.h>
+// UIAutomationClient.h 必须在 windows.h/ole2.h 之后包含；不要再包含 UIAutomation.h，
+// 否则 C++ 下会出现同名接口的重复定义。
+#include <UIAutomationClient.h>
+#include <oleauto.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+#include <vector>
+
+#include "json.h"
+#include "win32.h"
+
+namespace {
+
+constexpr UINT kWmMouseMove = 0x0200;
+constexpr UINT kWmLButtonDown = 0x0201;
+constexpr UINT kWmLButtonUp = 0x0202;
+constexpr UINT kWmLButtonDblClk = 0x0203;
+constexpr UINT kWmRButtonDown = 0x0204;
+constexpr UINT kWmRButtonUp = 0x0205;
+constexpr UINT kWmRButtonDblClk = 0x0206;
+constexpr UINT kWmMButtonDown = 0x0207;
+constexpr UINT kWmMButtonUp = 0x0208;
+constexpr UINT kWmMButtonDblClk = 0x0209;
+constexpr UINT kWmMouseWheel = 0x020A;
+constexpr UINT kWmMouseHWheel = 0x020E;
+
+constexpr int kMkLButton = 0x0001;
+constexpr int kMkRButton = 0x0002;
+constexpr int kMkMButton = 0x0010;
+constexpr int kWheelDelta = 120;
+
+LPARAM makeLParam(int x, int y) {
+    return static_cast<LPARAM>(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+}
+
+int keyState(MouseButton button) {
+    switch (button) {
+        case MouseButton::Left: return kMkLButton;
+        case MouseButton::Right: return kMkRButton;
+        case MouseButton::Middle: return kMkMButton;
+    }
+    return kMkLButton;
+}
+
+UINT downMessage(MouseButton button, bool multiClick) {
+    switch (button) {
+        case MouseButton::Left: return multiClick ? kWmLButtonDblClk : kWmLButtonDown;
+        case MouseButton::Right: return multiClick ? kWmRButtonDblClk : kWmRButtonDown;
+        case MouseButton::Middle: return multiClick ? kWmMButtonDblClk : kWmMButtonDown;
+    }
+    return kWmLButtonDown;
+}
+
+UINT upMessage(MouseButton button) {
+    switch (button) {
+        case MouseButton::Left: return kWmLButtonUp;
+        case MouseButton::Right: return kWmRButtonUp;
+        case MouseButton::Middle: return kWmMButtonUp;
+    }
+    return kWmLButtonUp;
+}
+
+std::wstring classNameOf(HWND hwnd) {
+    wchar_t buffer[256] = {};
+    GetClassNameW(hwnd, buffer, 255);
+    return buffer;
+}
+
+bool tokenElevated(HANDLE process) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token)) {
+        return false;
+    }
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    const bool ok = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation),
+                                        &size) != 0;
+    CloseHandle(token);
+    return ok && elevation.TokenIsElevated != 0;
+}
+
+bool targetHigherPrivilege(HWND hwnd) {
+    DWORD processId = 0;
+    GetWindowThreadProcessId(hwnd, &processId);
+    if (processId == 0) {
+        return false;
+    }
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (process == nullptr) {
+        return false;
+    }
+    const bool target = tokenElevated(process);
+    CloseHandle(process);
+    return target && !tokenElevated(GetCurrentProcess());
+}
+
+std::string jsonEscape(const std::string& text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (unsigned char c : text) {
+        switch (c) {
+            case '\\': out += "\\\\"; break;
+            case '"': out += "\\\""; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buffer[8];
+                    std::snprintf(buffer, sizeof(buffer), "\\u%04x", c);
+                    out += buffer;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+void WmBackend::excludeWindow(HWND hwnd) {
+    if (hwnd != nullptr) {
+        excluded_.insert(hwnd);
+    }
+}
+
+bool WmBackend::resolve(int x, int y, HWND& hwnd, std::string& error) {
+    POINT point{x, y};
+    hwnd = WindowFromPoint(point);
+    if (hwnd == nullptr) {
+        error = "(" + std::to_string(x) + ", " + std::to_string(y) + ") 处没有可接收输入的窗口";
+        return false;
+    }
+    if (excluded_.count(hwnd) != 0) {
+        error = "该位置只有 GSimmouse 覆盖层";
+        return false;
+    }
+    if (!IsWindowVisible(hwnd)) {
+        error = "目标窗口不可见";
+        return false;
+    }
+    if (IsIconic(hwnd)) {
+        error = "目标窗口已最小化（本工具不会还原窗口，因为那会抢焦点）";
+        return false;
+    }
+    if (!IsWindowEnabled(hwnd)) {
+        error = "目标窗口处于禁用状态";
+        return false;
+    }
+    const std::wstring className = classNameOf(hwnd);
+    if (className.rfind(L"Chrome_WidgetWin", 0) == 0) {
+        error = "Chromium 内核不响应合成的鼠标消息；浏览器请使用 cdp 后端";
+        return false;
+    }
+    if (targetHigherPrivilege(hwnd)) {
+        error = "目标以管理员权限运行，当前进程权限不足；请以相同权限启动";
+        return false;
+    }
+    return true;
+}
+
+bool WmBackend::post(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+                     std::string& error) {
+    if (PostMessageW(hwnd, message, wparam, lparam) == 0) {
+        const DWORD code = GetLastError();
+        if (code == ERROR_ACCESS_DENIED) {
+            error = "PostMessage 被 UIPI 拦截（目标权限更高）";
+        } else {
+            error = "PostMessage 失败（错误码 " + std::to_string(code) + "）";
+        }
+        return false;
+    }
+    return true;
+}
+
+bool WmBackend::move(int x, int y, unsigned buttons, std::string& error) {
+    HWND hwnd = nullptr;
+    if (!resolve(x, y, hwnd, error)) {
+        return false;
+    }
+    POINT client{x, y};
+    if (ScreenToClient(hwnd, &client) == 0) {
+        error = "ScreenToClient 失败";
+        return false;
+    }
+    return post(hwnd, kWmMouseMove, static_cast<WPARAM>(buttons),
+                makeLParam(client.x, client.y), error);
+}
+
+bool WmBackend::buttonDown(int x, int y, MouseButton button, bool multiClick,
+                           std::string& error) {
+    HWND hwnd = nullptr;
+    if (!resolve(x, y, hwnd, error)) {
+        return false;
+    }
+    POINT client{x, y};
+    if (ScreenToClient(hwnd, &client) == 0) {
+        error = "ScreenToClient 失败";
+        return false;
+    }
+    return post(hwnd, downMessage(button, multiClick), static_cast<WPARAM>(keyState(button)),
+                makeLParam(client.x, client.y), error);
+}
+
+bool WmBackend::buttonUp(int x, int y, MouseButton button, std::string& error) {
+    HWND hwnd = nullptr;
+    if (!resolve(x, y, hwnd, error)) {
+        return false;
+    }
+    POINT client{x, y};
+    if (ScreenToClient(hwnd, &client) == 0) {
+        error = "ScreenToClient 失败";
+        return false;
+    }
+    return post(hwnd, upMessage(button), 0, makeLParam(client.x, client.y), error);
+}
+
+bool WmBackend::scroll(int x, int y, int deltaX, int deltaY, std::string& error) {
+    HWND hwnd = nullptr;
+    if (!resolve(x, y, hwnd, error)) {
+        return false;
+    }
+    // 滚轮消息的 lParam 是屏幕坐标，不是客户区坐标。
+    const LPARAM lparam = makeLParam(x, y);
+    if (deltaY != 0) {
+        const WPARAM wparam =
+            static_cast<WPARAM>(((deltaY * kWheelDelta) & 0xFFFF) << 16);
+        if (!post(hwnd, kWmMouseWheel, wparam, lparam, error)) {
+            return false;
+        }
+    }
+    if (deltaX != 0) {
+        const WPARAM wparam =
+            static_cast<WPARAM>(((deltaX * kWheelDelta) & 0xFFFF) << 16);
+        if (!post(hwnd, kWmMouseHWheel, wparam, lparam, error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// UIA
+// ---------------------------------------------------------------------------
+
+UiaBackend::UiaBackend() {
+    IUIAutomation* automation = nullptr;
+    const HRESULT hr = CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
+                                        __uuidof(IUIAutomation),
+                                        reinterpret_cast<void**>(&automation));
+    automation_ = SUCCEEDED(hr) ? automation : nullptr;
+}
+
+UiaBackend::~UiaBackend() {
+    if (automation_ != nullptr) {
+        static_cast<IUIAutomation*>(automation_)->Release();
+        automation_ = nullptr;
+    }
+}
+
+bool UiaBackend::findElement(const TargetSelector& target, void** element, std::string& error) {
+    *element = nullptr;
+    if (automation_ == nullptr) {
+        error = "UI Automation 初始化失败";
+        return false;
+    }
+    auto* automation = static_cast<IUIAutomation*>(automation_);
+
+    IUIAutomationElement* root = nullptr;
+    if (!target.window.empty()) {
+        HWND window = findWindowByTitle(target.window);
+        if (window == nullptr) {
+            error = "没有标题包含「" + target.window + "」的窗口";
+            return false;
+        }
+        if (FAILED(automation->ElementFromHandle(window, &root)) || root == nullptr) {
+            error = "无法获取目标窗口的 UIA 元素";
+            return false;
+        }
+    } else if (FAILED(automation->GetRootElement(&root)) || root == nullptr) {
+        error = "无法获取桌面 UIA 根元素";
+        return false;
+    }
+
+    const PROPERTYID propertyId =
+        target.by == TargetBy::AutomationId ? UIA_AutomationIdPropertyId : UIA_NamePropertyId;
+    const std::wstring wide = utf8ToWide(target.value);
+    VARIANT value;
+    VariantInit(&value);
+    value.vt = VT_BSTR;
+    value.bstrVal = SysAllocString(wide.c_str());
+
+    IUIAutomationCondition* condition = nullptr;
+    const HRESULT conditionResult =
+        automation->CreatePropertyCondition(propertyId, value, &condition);
+    VariantClear(&value);
+    if (FAILED(conditionResult) || condition == nullptr) {
+        root->Release();
+        error = "创建 UIA 查询条件失败";
+        return false;
+    }
+
+    IUIAutomationElement* found = nullptr;
+    const HRESULT findResult =
+        root->FindFirst(TreeScope_Descendants, condition, &found);
+    condition->Release();
+    root->Release();
+
+    if (FAILED(findResult) || found == nullptr) {
+        error = "未找到 " + std::string(target.by == TargetBy::AutomationId ? "automationId"
+                                                                          : "name") +
+                "=\"" + target.value + "\" 的元素";
+        return false;
+    }
+
+    *element = found;
+    return true;
+}
+
+bool UiaBackend::elementCenter(void* element, PointI& point, std::string& error) {
+    RECT bounds{};
+    auto* automationElement = static_cast<IUIAutomationElement*>(element);
+    if (FAILED(automationElement->get_CurrentBoundingRectangle(&bounds))) {
+        error = "无法读取元素位置";
+        return false;
+    }
+    if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
+        error = "元素没有可见区域";
+        return false;
+    }
+    point.x = bounds.left + (bounds.right - bounds.left) / 2;
+    point.y = bounds.top + (bounds.bottom - bounds.top) / 2;
+    return true;
+}
+
+bool UiaBackend::resolveTarget(const TargetSelector& target, PointI& point, std::string& detail) {
+    void* element = nullptr;
+    std::string error;
+    if (!findElement(target, &element, error)) {
+        detail = error;
+        return false;
+    }
+    const bool ok = elementCenter(element, point, error);
+    static_cast<IUIAutomationElement*>(element)->Release();
+    if (!ok) {
+        detail = error;
+        return false;
+    }
+    detail = "已定位元素";
+    return true;
+}
+
+bool UiaBackend::activateTarget(const TargetSelector& target, MouseButton button,
+                                bool multiClick, std::string& error) {
+    void* element = nullptr;
+    if (!findElement(target, &element, error)) {
+        return false;
+    }
+    auto* automationElement = static_cast<IUIAutomationElement*>(element);
+    PointI center;
+    if (!elementCenter(element, center, error)) {
+        automationElement->Release();
+        return false;
+    }
+
+    // 左键单击优先走 InvokePattern：不产生鼠标消息，元素被遮挡也能触发。
+    if (button == MouseButton::Left && !multiClick) {
+        IUnknown* pattern = nullptr;
+        if (SUCCEEDED(automationElement->GetCurrentPattern(UIA_InvokePatternId, &pattern)) &&
+            pattern != nullptr) {
+            IUIAutomationInvokePattern* invoke = nullptr;
+            if (SUCCEEDED(pattern->QueryInterface(IID_PPV_ARGS(&invoke))) && invoke != nullptr) {
+                const HRESULT hr = invoke->Invoke();
+                invoke->Release();
+                pattern->Release();
+                automationElement->Release();
+                if (SUCCEEDED(hr)) {
+                    return true;
+                }
+                return false;
+            }
+            pattern->Release();
+        }
+    }
+
+    automationElement->Release();
+
+    // 右键 / 连击没有对应模式，退回元素中心坐标注入。
+    if (!coordinates_.buttonDown(center.x, center.y, button, multiClick, error)) {
+        return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    return coordinates_.buttonUp(center.x, center.y, button, error);
+}
+
+bool UiaBackend::scrollTarget(const TargetSelector& target, int deltaX, int deltaY,
+                              std::string& error) {
+    void* element = nullptr;
+    if (!findElement(target, &element, error)) {
+        return false;
+    }
+    PointI center;
+    const bool ok = elementCenter(element, center, error);
+    static_cast<IUIAutomationElement*>(element)->Release();
+    if (!ok) {
+        return false;
+    }
+    return coordinates_.scroll(center.x, center.y, deltaX, deltaY, error);
+}
+
+// ---------------------------------------------------------------------------
+// CDP
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::string httpGet(int port, const std::string& path, std::string& error) {
+    HINTERNET session = WinHttpOpen(L"GSimmouseCpp/0.2", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (session == nullptr) {
+        error = "WinHttpOpen 失败";
+        return {};
+    }
+    WinHttpSetTimeouts(session, 2000, 2000, 2000, 2000);
+
+    HINTERNET connection =
+        WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port), 0);
+    if (connection == nullptr) {
+        WinHttpCloseHandle(session);
+        error = "无法连接本地调试端口 " + std::to_string(port);
+        return {};
+    }
+
+    const std::wstring widePath = utf8ToWide(path);
+    HINTERNET request = WinHttpOpenRequest(connection, L"GET", widePath.c_str(), nullptr,
+                                           WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+    if (request == nullptr) {
+        WinHttpCloseHandle(connection);
+        WinHttpCloseHandle(session);
+        error = "WinHttpOpenRequest 失败";
+        return {};
+    }
+
+    std::string body;
+    if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) ||
+        !WinHttpReceiveResponse(request, nullptr)) {
+        error = "无法访问 http://127.0.0.1:" + std::to_string(port) + "/json/list";
+    } else {
+        char buffer[8192];
+        DWORD read = 0;
+        while (WinHttpReadData(request, buffer, sizeof(buffer), &read) && read > 0) {
+            body.append(buffer, read);
+        }
+    }
+
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    return body;
+}
+
+struct WsEndpoint {
+    std::wstring host;
+    int port = 80;
+    std::wstring path;
+};
+
+bool parseWsUrl(const std::string& url, WsEndpoint& out) {
+    if (url.rfind("ws://", 0) != 0) {
+        return false;
+    }
+    const std::string rest = url.substr(5);
+    const std::size_t slash = rest.find('/');
+    const std::string authority = rest.substr(0, slash);
+    const std::string path = slash == std::string::npos ? "/" : rest.substr(slash);
+    const std::size_t colon = authority.find(':');
+    const std::string host = authority.substr(0, colon);
+    out.host = utf8ToWide(host);
+    out.port = colon == std::string::npos ? 80 : std::atoi(authority.c_str() + colon + 1);
+    out.path = utf8ToWide(path);
+    return !out.host.empty();
+}
+
+}  // namespace
+
+struct CdpBackend::Impl {
+    HINTERNET websocket = nullptr;
+    HINTERNET session = nullptr;
+    int nextId = 1;
+
+    bool connect(const WsEndpoint& endpoint, std::string& error) {
+        session = WinHttpOpen(L"GSimmouseCpp/0.2", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (session == nullptr) {
+            error = "WinHttpOpen 失败";
+            return false;
+        }
+        WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000);
+
+        HINTERNET connection = WinHttpConnect(session, endpoint.host.c_str(),
+                                              static_cast<INTERNET_PORT>(endpoint.port), 0);
+        if (connection == nullptr) {
+            error = "无法连接 CDP WebSocket";
+            return false;
+        }
+
+        HINTERNET request = WinHttpOpenRequest(connection, L"GET", endpoint.path.c_str(),
+                                               nullptr, WINHTTP_NO_REFERER,
+                                               WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+        if (request == nullptr) {
+            WinHttpCloseHandle(connection);
+            error = "WinHttpOpenRequest 失败";
+            return false;
+        }
+
+        if (!WinHttpSetOption(request, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) ||
+            !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) ||
+            !WinHttpReceiveResponse(request, nullptr)) {
+            WinHttpCloseHandle(request);
+            WinHttpCloseHandle(connection);
+            error = "CDP WebSocket 升级失败";
+            return false;
+        }
+
+        websocket = WinHttpWebSocketCompleteUpgrade(request, 0);
+        WinHttpCloseHandle(request);
+        WinHttpCloseHandle(connection);
+        if (websocket == nullptr) {
+            error = "CDP WebSocket 握手失败";
+            return false;
+        }
+        return true;
+    }
+
+    bool sendText(const std::string& text, std::string& error) {
+        const DWORD result = WinHttpWebSocketSend(
+            websocket, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
+            const_cast<char*>(text.data()), static_cast<DWORD>(text.size()));
+        if (result != ERROR_SUCCESS) {
+            error = "WebSocket 发送失败（" + std::to_string(result) + "）";
+            return false;
+        }
+        return true;
+    }
+
+    bool receiveMessage(std::string& message, std::string& error) {
+        message.clear();
+        std::vector<char> buffer(64 * 1024);
+        while (true) {
+            DWORD read = 0;
+            WINHTTP_WEB_SOCKET_BUFFER_TYPE type = WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE;
+            const DWORD result = WinHttpWebSocketReceive(websocket, buffer.data(),
+                                                         static_cast<DWORD>(buffer.size()),
+                                                         &read, &type);
+            if (result != ERROR_SUCCESS) {
+                error = "WebSocket 接收失败（" + std::to_string(result) + "）";
+                return false;
+            }
+            message.append(buffer.data(), read);
+            if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
+                return true;
+            }
+            if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
+                error = "CDP 连接已关闭";
+                return false;
+            }
+        }
+    }
+
+    bool call(const std::string& method, const std::string& params, gjson::Value& result,
+              std::string& error) {
+        const int id = nextId++;
+        const std::string message = "{\"id\":" + std::to_string(id) + ",\"method\":\"" +
+                                    method + "\",\"params\":" + params + "}";
+        if (!sendText(message, error)) {
+            return false;
+        }
+        while (true) {
+            std::string response;
+            if (!receiveMessage(response, error)) {
+                return false;
+            }
+            gjson::Value document;
+            std::string parseError;
+            if (!gjson::Parser(response).parse(document, parseError)) {
+                continue;
+            }
+            const gjson::Value* responseId = document.find("id");
+            if (responseId == nullptr || responseId->kind != gjson::Value::Kind::Number ||
+                static_cast<int>(responseId->number) != id) {
+                continue;  // 事件或其它命令的响应
+            }
+            if (const gjson::Value* responseError = document.find("error")) {
+                const gjson::Value* text = responseError->find("message");
+                error = text != nullptr ? text->text : "CDP 命令失败";
+                return false;
+            }
+            if (const gjson::Value* value = document.find("result")) {
+                result = *value;
+            } else {
+                result = gjson::Value{};
+            }
+            return true;
+        }
+    }
+
+    void close() {
+        if (websocket != nullptr) {
+            WinHttpWebSocketClose(websocket, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+            WinHttpCloseHandle(websocket);
+            websocket = nullptr;
+        }
+        if (session != nullptr) {
+            WinHttpCloseHandle(session);
+            session = nullptr;
+        }
+    }
+};
+
+CdpBackend::CdpBackend(int port, const std::optional<std::string>& urlContains,
+                       std::string& error)
+    : impl_(std::make_unique<Impl>()) {
+    const std::string body = httpGet(port, "/json/list", error);
+    if (body.empty()) {
+        if (error.empty()) {
+            error = "调试端口没有返回数据";
+        }
+        return;
+    }
+
+    gjson::Value targets;
+    std::string parseError;
+    if (!gjson::Parser(body).parse(targets, parseError) ||
+        targets.kind != gjson::Value::Kind::Array) {
+        error = "无法解析 /json/list 响应";
+        return;
+    }
+
+    struct Candidate {
+        std::string url;
+        std::string wsUrl;
+    };
+    std::vector<Candidate> candidates;
+    for (const auto& target : targets.items) {
+        const gjson::Value* type = target.find("type");
+        const gjson::Value* url = target.find("url");
+        const gjson::Value* ws = target.find("webSocketDebuggerUrl");
+        if (type == nullptr || type->text != "page" || url == nullptr || ws == nullptr) {
+            continue;
+        }
+        const std::string& pageUrl = url->text;
+        const bool web = pageUrl.rfind("http://", 0) == 0 || pageUrl.rfind("https://", 0) == 0 ||
+                         pageUrl.rfind("file://", 0) == 0;
+        if (!web) {
+            continue;
+        }
+        if (urlContains.has_value() && pageUrl.find(*urlContains) == std::string::npos) {
+            continue;
+        }
+        candidates.push_back(Candidate{pageUrl, ws->text});
+    }
+
+    if (candidates.empty()) {
+        error = "端口 " + std::to_string(port) + " 上没有可用的网页（内部页不算）";
+        return;
+    }
+
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate& a, const Candidate& b) { return a.url < b.url; });
+    const Candidate& page = candidates.front();
+    pageUrl_ = page.url;
+
+    WsEndpoint endpoint;
+    if (!parseWsUrl(page.wsUrl, endpoint)) {
+        error = "webSocketDebuggerUrl 格式不正确";
+        return;
+    }
+    if (!impl_->connect(endpoint, error)) {
+        return;
+    }
+    gjson::Value ignored;
+    std::string enableError;
+    impl_->call("Runtime.enable", "{}", ignored, enableError);
+    connected_ = true;
+}
+
+CdpBackend::~CdpBackend() {
+    if (impl_ != nullptr) {
+        impl_->close();
+    }
+}
+
+bool CdpBackend::move(int, int, unsigned, std::string& error) {
+    error = "CDP 后端不支持坐标移动；请使用 selector 目标";
+    return false;
+}
+
+bool CdpBackend::buttonDown(int, int, MouseButton, bool, std::string& error) {
+    error = "CDP 后端不支持坐标点击；请使用 selector 目标";
+    return false;
+}
+
+bool CdpBackend::buttonUp(int, int, MouseButton, std::string& error) {
+    error = "CDP 后端不支持坐标点击；请使用 selector 目标";
+    return false;
+}
+
+bool CdpBackend::scroll(int, int, int, int, std::string& error) {
+    error = "CDP 后端不支持坐标滚动；请使用 selector 目标";
+    return false;
+}
+
+bool CdpBackend::resolveTarget(const TargetSelector& target, PointI& point, std::string& detail) {
+    if (!target.isWeb()) {
+        detail = "CDP 后端只支持 selector 目标";
+        return false;
+    }
+    const std::string expression = buildElementExpression(target.value);
+    for (int attempt = 0; attempt < 30; ++attempt) {
+        gjson::Value result;
+        std::string error;
+        const std::string params = "{\"expression\":\"" + jsonEscape(expression) +
+                                   "\",\"returnByValue\":true,\"awaitPromise\":true}";
+        if (!impl_->call("Runtime.evaluate", params, result, error)) {
+            detail = error;
+            return false;
+        }
+        const gjson::Value* value = result.find("result");
+        if (value != nullptr) {
+            const gjson::Value* inner = value->find("value");
+            if (inner != nullptr && inner->kind == gjson::Value::Kind::Object) {
+                const gjson::Value* screenX = inner->find("screenX");
+                const gjson::Value* screenY = inner->find("screenY");
+                if (screenX != nullptr && screenY != nullptr) {
+                    point.x = static_cast<int>(std::lround(screenX->number));
+                    point.y = static_cast<int>(std::lround(screenY->number));
+                    detail = "已定位页面元素";
+                    return true;
+                }
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    detail = "页面上没有匹配「" + target.value + "」的元素";
+    return false;
+}
+
+bool CdpBackend::activateTarget(const TargetSelector& target, MouseButton button,
+                                bool multiClick, std::string& error) {
+    if (!target.isWeb()) {
+        error = "CDP 后端只支持 selector 目标";
+        return false;
+    }
+    const std::string expression = buildElementExpression(target.value);
+    const std::string evaluateParams = "{\"expression\":\"" + jsonEscape(expression) +
+                                      "\",\"returnByValue\":true,\"awaitPromise\":true}";
+    gjson::Value result;
+    if (!impl_->call("Runtime.evaluate", evaluateParams, result, error)) {
+        return false;
+    }
+    const gjson::Value* remote = result.find("result");
+    const gjson::Value* value = remote != nullptr ? remote->find("value") : nullptr;
+    if (value == nullptr || value->kind != gjson::Value::Kind::Object) {
+        error = "页面上没有匹配元素";
+        return false;
+    }
+    const gjson::Value* x = value->find("x");
+    const gjson::Value* y = value->find("y");
+    if (x == nullptr || y == nullptr) {
+        error = "无法计算元素坐标";
+        return false;
+    }
+
+    const char* name = button == MouseButton::Right   ? "right"
+                       : button == MouseButton::Middle ? "middle"
+                                                       : "left";
+    const int clickCount = multiClick ? 2 : 1;
+    auto dispatch = [&](const char* type, int buttons) {
+        const std::string params =
+            std::string("{\"type\":\"") + type + "\",\"x\":" + std::to_string(x->number) +
+            ",\"y\":" + std::to_string(y->number) + ",\"button\":\"" + name +
+            "\",\"buttons\":" + std::to_string(buttons) + ",\"clickCount\":" +
+            std::to_string(clickCount) + "}";
+        gjson::Value ignored;
+        std::string dispatchError;
+        return impl_->call("Input.dispatchMouseEvent", params, ignored, dispatchError);
+    };
+
+    // 与真实鼠标一致：先移动、再按下、最后抬起。
+    if (!dispatch("mouseMoved", 0) || !dispatch("mousePressed", 1) ||
+        !dispatch("mouseReleased", 0)) {
+        error = "CDP 派发点击事件失败";
+        return false;
+    }
+    return true;
+}
+
+bool CdpBackend::scrollTarget(const TargetSelector& target, int deltaX, int deltaY,
+                              std::string& error) {
+    if (!target.isWeb()) {
+        error = "CDP 后端只支持 selector 目标";
+        return false;
+    }
+    const std::string expression = buildElementExpression(target.value);
+    const std::string evaluateParams = "{\"expression\":\"" + jsonEscape(expression) +
+                                      "\",\"returnByValue\":true,\"awaitPromise\":true}";
+    gjson::Value result;
+    if (!impl_->call("Runtime.evaluate", evaluateParams, result, error)) {
+        return false;
+    }
+    const gjson::Value* remote = result.find("result");
+    const gjson::Value* value = remote != nullptr ? remote->find("value") : nullptr;
+    if (value == nullptr || value->kind != gjson::Value::Kind::Object) {
+        error = "页面上没有匹配元素";
+        return false;
+    }
+    const gjson::Value* x = value->find("x");
+    const gjson::Value* y = value->find("y");
+    if (x == nullptr || y == nullptr) {
+        error = "无法计算元素坐标";
+        return false;
+    }
+
+    // 浏览器滚动方向与滚轮增量相反：dy=-3（向上）对应 deltaY=+360。
+    const std::string params =
+        "{\"type\":\"mouseWheel\",\"x\":" + std::to_string(x->number) + ",\"y\":" +
+        std::to_string(y->number) + ",\"deltaX\":" + std::to_string(deltaX * 120) +
+        ",\"deltaY\":" + std::to_string(-deltaY * 120) + "}";
+    gjson::Value ignored;
+    if (!impl_->call("Input.dispatchMouseEvent", params, ignored, error)) {
+        return false;
+    }
+    return true;
+}
+
+std::string CdpBackend::buildElementExpression(const std::string& selector) {
+    const std::string prefix =
+        "(() => {\n"
+        "  const el = document.querySelector(\"";
+    const std::string suffix =
+        "\");\n"
+        "  if (!el) return null;\n"
+        "  el.scrollIntoView({ block: 'center', inline: 'center' });\n"
+        "  const r = el.getBoundingClientRect();\n"
+        "  const chromeHeight = Math.max(0, window.outerHeight - window.innerHeight);\n"
+        "  const dpr = window.devicePixelRatio || 1;\n"
+        "  const x = r.left + r.width / 2;\n"
+        "  const y = r.top + r.height / 2;\n"
+        "  return { x, y, screenX: (window.screenX + x) * dpr, "
+        "screenY: (window.screenY + chromeHeight + y) * dpr };\n"
+        "})()";
+    return prefix + jsonEscape(selector) + suffix;
+}
+
+std::unique_ptr<Backend> createBackend(BackendKind kind, const Options& options,
+                                       std::string& error) {
+    switch (kind) {
+        case BackendKind::Wm:
+            return std::make_unique<WmBackend>();
+        case BackendKind::Uia:
+            return std::make_unique<UiaBackend>();
+        case BackendKind::Cdp: {
+            auto backend = std::make_unique<CdpBackend>(options.cdpPort, options.cdpUrl, error);
+            if (!backend->isConnected()) {
+                return nullptr;
+            }
+            return backend;
+        }
+        case BackendKind::Physical:
+            error = "physical 后端在本原型中未实现（默认也禁止移动真实光标）";
+            return nullptr;
+        case BackendKind::Auto:
+            break;
+    }
+    error = "无法确定执行后端";
+    return nullptr;
+}
+
+bool physicalAllowed(bool allowPhysical) {
+    return allowPhysical;
+}

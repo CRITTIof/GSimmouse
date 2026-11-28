@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "多显示器：跨越负坐标",
+  "description": "主显示器左侧/上方还有副屏时，副屏坐标为负数。运行前请按实际显示器布局调整坐标（用 gsim backends 查看虚拟屏幕范围）",
+  "options": { "trail": false, "scale": 1.2 },
+  "steps": [
+    { "action": "move", "x": 200, "y": 300, "duration": 600, "label": "主屏左侧" },
+    { "action": "move", "x": -600, "y": 300, "duration": 900, "label": "跨越到副屏（负坐标）" },
+    { "action": "wait", "ms": 400 },
+    { "action": "move", "x": 200, "y": 300, "duration": 900, "label": "回到主屏" }
+  ]
+}

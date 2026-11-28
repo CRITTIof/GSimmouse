@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "CDP：点击页面按钮",
+  "options": { "backend": "cdp", "cdpPort": 9222, "trail": false },
+  "steps": [
+    { "action": "click", "target": { "by": "selector", "value": "#go" }, "label": "点击 #go" }
+  ]
+}

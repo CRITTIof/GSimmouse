@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "慢动作：观察缓动与轨迹",
+  "description": "speed 0.5，四段移动分别使用不同的缓动函数，便于观察轨迹与收尾手感",
+  "options": { "speed": 0.5, "trail": true, "scale": 1.4 },
+  "steps": [
+    { "action": "move", "x": 400, "y": 300, "duration": 800, "easing": "easeInOutCubic", "label": "先加速后减速" },
+    { "action": "move", "x": 900, "y": 300, "duration": 800, "easing": "easeOutQuad", "label": "快速起手" },
+    { "action": "move", "x": 900, "y": 600, "duration": 800, "easing": "easeInQuad", "label": "缓慢起手" },
+    { "action": "move", "x": 400, "y": 600, "duration": 800, "easing": "linear", "label": "匀速" }
+  ]
+}

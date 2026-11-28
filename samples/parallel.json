@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "并行：和你的鼠标各干各的",
+  "description": "userActivity=ignore 让脚本完全并行运行；avoidUserCursor 只在动作点附近检测到你在操作时短暂避让。整个过程不会移动你的真实鼠标",
+  "options": {
+    "userActivity": "ignore",
+    "avoidUserCursor": true,
+    "conflictRadius": 80,
+    "trail": true,
+    "speed": 1.0
+  },
+  "steps": [
+    { "action": "move", "x": 500, "y": 400, "duration": 700, "label": "第一段（你可同时操作鼠标）" },
+    { "action": "wait", "ms": 400 },
+    { "action": "move", "x": 1100, "y": 400, "duration": 700, "label": "第二段" },
+    { "action": "wait", "ms": 400 },
+    { "action": "move", "x": 1100, "y": 700, "duration": 600, "label": "第三段" }
+  ]
+}

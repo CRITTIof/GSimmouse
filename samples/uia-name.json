@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "UIA：按 name 点击按钮",
+  "options": { "backend": "uia" },
+  "steps": [
+    { "action": "click", "target": { "by": "name", "value": "点击我", "window": "GSimmouse Test Target" }, "label": "UIA Invoke" }
+  ]
+}

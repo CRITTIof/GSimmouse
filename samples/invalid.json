@@ -1,0 +1,11 @@
+{
+  "$schema": "../schema/script.schema.json",
+  "version": 1,
+  "name": "故意写错的示例：用于观察诊断输出",
+  "steps": [
+    { "action": "move", "x": 100.5, "y": 200, "easingg": "linear" },
+    { "action": "scroll" },
+    { "action": "click", "count": 9 },
+    { "action": "open" }
+  ]
+}

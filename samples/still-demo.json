@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "静止帧：覆盖层检查",
+  "steps": [
+    { "action": "move", "x": 900, "y": 700, "duration": 0 },
+    { "action": "wait", "ms": 6000 }
+  ]
+}

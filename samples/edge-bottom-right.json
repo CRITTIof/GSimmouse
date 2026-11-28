@@ -1,0 +1,1 @@
+{ "version": 1, "name": "边界：右下角", "steps": [ { "action": "move", "x": 3839, "y": 2159, "duration": 0 }, { "action": "wait", "ms": 1000 } ] }

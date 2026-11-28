@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "浏览器：点击页面元素（CDP）",
+  "description": "需要先以 --remote-debugging-port=9222 启动 Edge/Chrome 并打开目标页面。把 selector 换成你要点的元素；多标签时用 options.cdpUrl 过滤",
+  "options": { "backend": "cdp", "cdpPort": 9222, "trail": false },
+  "steps": [
+    { "action": "click", "target": { "by": "selector", "value": "body" }, "label": "点击页面主体（示例）" }
+  ]
+}
