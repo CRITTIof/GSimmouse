@@ -22,7 +22,9 @@
 
 #include "backends.h"
 #include "json.h"
+#include "key_overlay.h"
 #include "mouse01_svg.inc"
+#include "multi_mouse.h"
 #include "render.h"
 #include "schema.h"
 #include "script.h"
@@ -263,6 +265,27 @@ double cursorDistance(int ax, int ay, int bx, int by) {
 }
 
 /// 执行时间轴；返回退出码。
+class HeldKeyboard {
+public:
+    explicit HeldKeyboard(Backend* backend) : backend_(backend) {}
+    ~HeldKeyboard() { release(); }
+    bool release() {
+        bool ok=true;
+        if (backend_) for (auto i=keys.rbegin(); i!=keys.rend(); ++i) {
+            std::string error;
+            if (!backend_->keyUp(*i,error)) {
+                std::cerr << "错误：退出时释放 " << i->code << " 失败：" << error << "\n";
+                ok=false;
+            }
+        }
+        keys.clear();
+        return ok;
+    }
+    std::vector<Key> keys;
+private:
+    Backend* backend_;
+};
+
 int execute(const Script& script, const Timeline& timeline, Backend* backend, bool render,
             const std::string& snapshotPath, int cancelAfterMs) {
     const ScreenMetrics screen = virtualScreen();
@@ -288,6 +311,9 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
     renderer.attachCanvas(canvas.dc(), canvas.bits());
 
     LayeredWindow overlay;
+    KeyOverlay keyOverlay;
+    const bool displayKeys=render && script.options.showKeys && std::any_of(
+        timeline.actions().begin(),timeline.actions().end(),[](const Action& a){return a.kind==ActionKind::KeyDown;});
     if (render) {
         if (!overlay.create(renderer.canvasSize(), renderer.canvasSize(),
                             L"GSimmouse C++ 虚拟光标", error)) {
@@ -299,6 +325,15 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
             backend->excludeWindow(overlay.hwnd());
         }
     }
+
+    if (displayKeys) {
+        if (!keyOverlay.initialize(error)) {
+            std::cerr << "错误：" << error << "\n";
+            return kExitEnvironment;
+        }
+        if (backend) backend->excludeWindow(keyOverlay.hwnd());
+    }
+    HeldKeyboard heldKeyboard(backend);
 
     if (!snapshotPath.empty()) {
         const double at = timeline.durationMs() * 0.5;
@@ -428,7 +463,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
             }
 
             // 动作点附近有真实操作时稍等，避免和用户抢同一个控件。
-            if (script.options.avoidUserCursor) {
+            if (script.options.avoidUserCursor && action.kind != ActionKind::KeyUp) {
                 const auto waitStart = std::chrono::steady_clock::now();
                 while (std::chrono::duration<double, std::milli>(
                            std::chrono::steady_clock::now() - lastInputAt)
@@ -444,6 +479,18 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
 
             bool ok = true;
             switch (action.kind) {
+                case ActionKind::KeyDown:
+                    heldKeyboard.keys.push_back(action.key);
+                    ok = !displayKeys || keyOverlay.update(heldKeyboard.keys,error);
+                    if (ok) ok=backend->keyDown(action.key,action.x,action.y,error);
+                    break;
+                case ActionKind::KeyUp:
+                    ok=backend->keyUp(action.key,error);
+                    if (ok) {
+                        std::erase_if(heldKeyboard.keys,[&](const Key& key){return key.code==action.key.code;});
+                        if (displayKeys) ok=keyOverlay.update(heldKeyboard.keys,error);
+                    }
+                    break;
                 case ActionKind::Move:
                     ok = backend->move(action.x, action.y, action.buttonsMask, error);
                     break;
@@ -497,6 +544,8 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
         std::this_thread::sleep_until(deadline);
     }
 
+    if (!heldKeyboard.release()) failed=true;
+    if (displayKeys) keyOverlay.update({},error);
     if (cancelled) {
         std::cout << "已取消。\n";
         return kExitCancelled;
@@ -529,7 +578,9 @@ int runCommand(const Args& args) {
         return exitCode;
     }
 
-    if (!args.backend.has_value() || *args.backend == "auto") {
+    if (!args.backend.has_value()) {
+        // 未指定命令行覆盖时保留脚本选择，尤其是纯键盘 cdp 脚本。
+    } else if (*args.backend == "auto") {
         script.options.backend = BackendKind::Auto;
     } else if (*args.backend == "wm") {
         script.options.backend = BackendKind::Wm;
@@ -568,6 +619,31 @@ int runCommand(const Args& args) {
         script.options.cdpPort = *args.cdpPort;
     }
 
+    for (auto& mouse : script.mice) {
+        if (args.backend) mouse.options.backend=script.options.backend;
+        if (args.speed) mouse.options.speed=script.options.speed;
+        if (args.noTrail) mouse.options.trail=false;
+        if (args.scale) mouse.options.scale=script.options.scale;
+        if (args.opacity) mouse.options.opacity=script.options.opacity;
+        if (args.cdpPort) mouse.options.cdpPort=script.options.cdpPort;
+    }
+    // 命令行覆盖同样必须符合后端/目标约束。
+    bool invalid=false;
+    for (const auto& issue : checkSemantics(script)) if (issue.error) {
+        std::cerr << "错误 " << issue.path << "：" << issue.message << "\n"; invalid=true;
+    }
+    if (invalid) return kExitInvalidScript;
+    if (!script.mice.empty()) {
+        if (args.command=="validate") {
+            std::printf("脚本有效：%zu 只鼠标，预计 %.0fms（不含冲突等待）\n",script.mice.size(),estimateDurationMs(script));
+            return kExitSuccess;
+        }
+        MultiMouseRunOptions options;
+        options.dryRun=args.dryRun; options.render=!args.noRender;
+        options.cancelAfterMs=args.cancelAfterMs; options.snapshot=args.snapshot;
+        return runMultiMouse(script,options,g_cancelRequested,svgPathData(kMouseSvg));
+    }
+
     const BackendKind kind = chooseBackend(script);
     if (args.command == "validate") {
         std::cout << "脚本有效：" << script.steps.size() << " 步，预计 "
@@ -592,6 +668,7 @@ int runCommand(const Args& args) {
             std::cerr << "错误：无法创建 " << backendName(kind) << " 后端：" << error << "\n";
             return kExitEnvironment;
         }
+        backend->setKeyboardWindow(script.options.keyboardWindow);
     }
 
     std::map<int, PointI> targetPoints;

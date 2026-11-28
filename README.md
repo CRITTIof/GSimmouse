@@ -1,164 +1,110 @@
-# GSimmouse C++ CLI
+# GSimmouse
 
-GSimmouse 的独立 C++ 实现：在屏幕上绘制一只不干扰用户的虚拟鼠标，按 JSON 脚本执行移动、点击、拖拽、滚动，
-并用系统组件（Direct2D / UI Automation / WinHTTP）完成渲染与注入，发布为**零运行时依赖的单文件**。
+GSimmouse 是一款独立的 Windows C++ 命令行工具：在桌面上绘制虚拟鼠标指针，并按 JSON 脚本执行移动、点击、拖拽、滚动与等待。它不移动真实系统光标，支持 Direct2D 渲染，以及窗口消息、UI Automation 和 Chrome DevTools Protocol 后端。
 
-这是完成 C# → Rust → C++ 体积对照后保留的实现：功能覆盖原 CLI 的脚本协议、三种后端、Schema 校验与全部动作。
+## 功能
 
-## 体积（实测）
+- `validate`：校验脚本结构与动作语义。
+- `run`：执行脚本，可调节速度、尺寸、透明度、轨迹和用户活动策略。
+- `backends`：列出当前可用的执行后端。
+- 支持缓动、元素定位、取消、安全让行和 BMP 帧快照。
 
-| 项 | 数值 |
-| --- | --- |
-| 单文件 | **569,856 B（556.5 KB）** |
-| zip | **271.0 KB** |
-| 动态依赖 | `d2d1 / USER32 / GDI32 / ole32 / OLEAUT32 / ADVAPI32 / WINHTTP / KERNEL32` |
-| 冷启动（`validate`） | 16ms（中位） |
-| 运行帧耗时 | 平均 2.8–3.9ms/帧（512×512 画布，渲染 + ULW 提交） |
+内置指针为 Mouse01。脚本尺寸可通过 `options.scale` 设置，也可由 `--scale` 覆盖；透明度可通过 `options.opacity` 或 `--opacity` 设置。
 
-对照：C# CLI 裁剪自包含 29.1MB / 23.9MB zip，框架依赖 15.6MB / 6.3MB（还要装 Desktop Runtime），
-Rust 完整版 2.78MB / 1.14MB。**本实现比 C# 自包含小约 52 倍，比 Rust 完整版小约 5 倍。**
+## 构建
 
-## 造型与尺寸
-
-- **Mouse01 是唯一内置造型**：脚本里的 `shape: "classic"` 与 `"mouse01"` 等价，
-  默认就是 Mouse01（按高度 24px 归一化，尖端在 (0,0)）。
-- 尺寸通过 `scale` 调整：`--scale 0.5–3`，或脚本 `options.scale`；命令行优先。
-- 透明度：`--opacity 0–1`，或 `options.opacity`。
-
-| 默认（scale 1） | `--scale 2 --opacity 0.55` |
-| --- | --- |
-| ![默认](docs/cursor-default.png) | ![放大](docs/cursor-scaled.png) |
-
-真实桌面合成（512×512 覆盖窗口，截屏）：
-
-![屏幕上合成](docs/overlay-on-screen.png)
-
-## 命令行可调项审计
-
-| 可通过命令行调整 | 只能写在脚本里 |
-| --- | --- |
-| `--backend wm/uia/cdp/auto` | `options.easing`（默认缓动） |
-| `--speed 0.1–10` | `options.cursor.primary/secondary/outline/outlineWidth` |
-| `--scale 0.5–3` | `options.avoidUserCursor` / `conflictRadius` |
-| `--opacity 0–1` | `options.stopOnError` |
-| `--no-trail` | `options.clickHoldMs` / `doubleClickIntervalMs` |
-| `--user-activity ignore/pause/cancel` | `options.cdpUrl` |
-| `--cdp-port <端口>` | 各步骤自己的 `easing` / `label` / `target` |
-
-原则：**运行时想调的**（后端、速度、尺寸、透明度、让行策略、CDP 端口、轨迹）都给了命令行；
-**内容与风格**（配色、描边宽度、按住时长、失败策略）留在脚本里，避免命令行膨胀。
-
-`--cancel-after <ms>` 是仅用于取消测试的钩子，没有列进 `--help`。
-
-## 已实现
-
-| 类别 | 内容 |
-| --- | --- |
-| 动作 | `move` / `click`（count、button、holdMs、target）/ `down` / `up` / `drag`（from、to、duration、easing）/ `scroll`（dx、dy、target）/ `wait` |
-| 缓动 | 8 个内置预设 + `{ type: cubicBezier, points: [...] }`（牛顿迭代 + 二分兜底，支持回弹） |
-| 校验 | 内嵌 JSON Schema 2020-12 子集 + 语义校验（down/up 配对、10 分钟上限、目标与后端冲突、physical 警告） |
-| 外观 | Mouse01 造型、`#RRGGBB` / `#AARRGGBB`、渐变、描边宽度、`scale`、`opacity` |
-| 特效 | 260ms/24 采样轨迹、点击/滚动波纹、按下缩小、拖拽远阴影、滚轮指示 |
-| 后端 | `wm`（PostMessage，含双击/滚轮/拖拽补帧）、`uia`（AutomationId/Name + InvokePattern）、`cdp`（WebSocket + Runtime.evaluate + Input.dispatchMouseEvent），`auto` 按目标自动选择 |
-| 元素目标 | 播放前解析成坐标驱动光标飞行；点击时 UIA 走 Invoke、CDP 重新求值后派发 |
-| 用户活动 | `ignore` / `pause`（冻结时间轴并补偿暂停时长）/ `cancel`，以及 `avoidUserCursor` 避让 |
-| 取消 | Ctrl+C / Ctrl+Break → 退出码 130；`userActivity=cancel` 检测到真实输入也返回 130 |
-| CLI | `validate` / `run` / `backends`；`--dry-run`、`--no-render`、`--backend`、`--speed`、`--scale`、`--opacity`、`--user-activity`、`--cdp-port`、`--no-trail`、`--snapshot` |
-| 退出码 | 0 成功 / 2 脚本无效 / 3 执行失败 / 4 环境不满足 / 130 用户取消 |
-
-## 取消与路径回归
-
-取消（测试驱动 `tests/cancel-test.exe` 在独立进程组里启动 CLI）：
-
-| 场景 | 结果 |
-| --- | --- |
-| Ctrl+Break（等价 Ctrl+C） | `exit=130`，输出“已取消。” |
-| `userActivity=cancel` + 真实输入（SendInput 仅测试用） | `exit=130`，输出“已取消。” |
-| `--cancel-after 800`（测试钩子） | `exit=130` |
-
-路径回归（1200×800 靶窗口覆盖示例坐标，`--no-render`）：
-
-| 示例 | 结果 |
-| --- | --- |
-| hello / drag-drop / scroll-page / double-click / easing-curves | exit 0 |
-| slow-motion / custom-cursor / parallel / yield-to-user | exit 0 |
-| multi-monitor（负坐标，无副屏） | exit 3，错误 `(-600, 300) 处没有可接收输入的窗口` |
-
-边界快照（不崩溃，窗口按屏幕裁剪）：
-
-| 坐标 | 快照尺寸 |
-| --- | --- |
-| (0, 0) | 73×76 |
-| (3839, 2159) | 27×27 |
-| (-600, 300) | 73×76（内容在屏幕外，仅窗口贴边） |
-
-## 功能验证记录
-
-- `samples/` 中的示例全部通过 `validate`；`invalid.json` 给出 4 条带路径的错误。
-- `hello.json` 对 WinForms 靶窗口：75 条 move、down/up、57 条拖拽补帧、`wheel -360`；真实光标与前台窗口未改变。
-- `double-click.json`：靶窗口收到 `dblclk-left`。
-- `uia-name.json`：按 `name="点击我"` 定位到 (307,619)，Invoke 触发按钮（靶日志 `button-click 1`）。
-- `cdp-button.json`：无头 Edge + 9222，`#go` 定位到 (290,279)，页面标题变为 `clicked 1`。
-
-## 构建与运行
-
-构建需要 MSVC（VS 2022 Build Tools）与 Windows SDK；脚本会自动生成内嵌的 SVG 与 Schema。
+需要 Windows、PowerShell 7、Visual Studio 2022 C++ Build Tools 和 Windows SDK。构建脚本会从 `assets/` 与 `schema/` 生成内嵌资源，并输出 `build/gsim-cpp.exe`。
 
 ```powershell
-pwsh build.ps1                     # 静态 CRT，产物 build\gsim-cpp.exe
-pwsh build.ps1 -DynamicCrt         # 动态 CRT，用于体积对照
+pwsh build.ps1
+pwsh build.ps1 -DynamicCrt
+```
 
+默认使用静态 CRT（`/MT`），`-DynamicCrt` 使用动态 CRT（`/MD`）。
+
+## 使用
+
+```powershell
 build\gsim-cpp.exe backends
 build\gsim-cpp.exe validate samples\hello.json
 build\gsim-cpp.exe run samples\hello.json
 build\gsim-cpp.exe run samples\hello.json --scale 2 --opacity 0.55
 build\gsim-cpp.exe run samples\hello.json --user-activity pause
-build\gsim-cpp.exe run samples\browser-cdp.json --cdp-port 9222   # 需 Edge/Chrome 开调试端口
-build\gsim-cpp.exe run samples\hello.json --snapshot frame.bmp
+build\gsim-cpp.exe run samples\browser-cdp.json --cdp-port 9222
 ```
 
-取消测试：
+CDP 示例需要以调试端口启动的 Edge 或 Chrome。运行 `--help` 查看命令和选项。退出码：`0` 成功、`2` 脚本无效、`3` 执行失败、`4` 环境不满足、`130` 用户取消。
+
+## 验证
+
+`samples/` 中的 JSON 文件可用 `validate` 检查。取消行为测试驱动可单独编译运行：
 
 ```powershell
 cl /nologo /std:c++20 /O2 /MT /EHsc /utf-8 tests\cancel-test.cpp /Fe:tests\cancel-test.exe /link user32.lib
 tests\cancel-test.exe "$PWD\build\gsim-cpp.exe" "$PWD\samples\still-demo.json" break
-tests\cancel-test.exe "$PWD\build\gsim-cpp.exe" "$PWD\samples\cancel-policy.json" input
 ```
 
-## 实现要点
+## 项目结构
 
-- **ULW 的源 DC 尺寸必须与 psize 一致**：只改 `psize` 而源 DC 仍是旧尺寸时，
-  `UpdateLayeredWindowIndirect` 会返回成功但完全不合成；现在窗口/DIB/psize 始终同尺寸。
-- 每帧只渲染光标附近的场景包围盒（轨迹 + 波纹 + 光标，≤512×512），不铺整屏。
-- D2D 渐变画刷与几何共用设计坐标系，跟随世界变换。
-- 先 `Present` 再注入；只投递 `PostMessageW`，不调用 `SetCursorPos`/`SendInput`。
-- Ctrl+C 用 `SetConsoleCtrlHandler` 置原子标志，执行循环在帧边界退出并返回 130。
-- CDP 用系统 WinHTTP WebSocket；UIA 用原始 COM（`IUIAutomation`），不引第三方库。
-- SVG 与 JSON Schema 都在构建时从 `assets/`、`schema/` 内嵌，保持单一来源。
+- `src/`：命令行入口、脚本解析与校验、时间轴、后端、渲染和 Windows 集成。
+- `assets/`：构建时内嵌的 Mouse01 SVG。
+- `schema/`：脚本 JSON Schema。
+- `samples/`：示例脚本。
+- `tests/`：取消路径测试驱动。
+- `build.ps1`：生成内嵌资源并调用 MSVC 构建。
 
-## 已知限制
+## 键盘模拟与按键显示
 
-- `physical` 后端未实现（显式拒绝，不会移动真实光标）。
-- 没有 `--log-json`；日志是中文控制台文本。
-- 元素目标在播放前解析一次用于飞行；CDP 点击时会重新求值，UIA 触发时重新查找。
-- 仅 Windows；负坐标/多屏按虚拟屏幕物理像素处理，但没有真实副屏回归；负坐标注入在没有副屏时按预期失败。
-- 快照固定取时间轴中间帧。
+`keyDown` 与 `keyUp` 配对使用；`keyPress` 自动按下并抬起，`holdMs` 省略时取 `options.clickHoldMs`，受 `speed` 缩放。支持组合键、左右修饰键、字母数字、F1–F12、方向键、标点及数字小键盘。键名采用物理键代码，如 `KeyA`、`Digit1`、`ControlRight`、`NumpadEnter`；也接受 `A`、`0`、`Ctrl`、`Shift`、`Alt`、`Win`、`Esc` 等别名（修饰键别名表示左侧）。未知键、重复按下和未配对动作会校验失败。Fn 不支持。
 
-## 目录
-
+```json
+{
+  "version": 1,
+  "options": { "backend": "wm", "keyboardWindow": "目标窗口标题", "showKeys": true },
+  "steps": [
+    { "action": "keyDown", "key": "Ctrl" },
+    { "action": "keyPress", "key": "KeyC", "holdMs": 300 },
+    { "action": "keyUp", "key": "Ctrl" }
+  ]
+}
 ```
-src/main.cpp       CLI、执行循环、用户活动、取消
-src/script.*       强类型脚本模型、默认值、缓动、语义校验
-src/schema.*       JSON Schema 子集校验
-src/timeline.*     时间轴（动作/片段/波纹）
-src/backends.*     wm / uia / cdp 后端与目标解析
-src/render.*       Direct2D 外观、轨迹、波纹、快照
-src/win32.*        分层窗口、DIB、注入、DPI
-src/svg.h          SVG 路径子集
-src/json.h         极简 JSON 解析
-assets/            光标设计源（Mouse01.svg，构建时内嵌）
-schema/            脚本 JSON Schema（构建时内嵌）
-samples/           示例脚本
-tests/             取消路径测试驱动
-build.ps1          生成内嵌资源 + 调用 MSVC
+
+wm/uia 将键消息发给 `keyboardWindow` 标题包含指定文本的窗口内的焦点控件；省略该选项时，使用虚拟光标命中窗口内的焦点控件。按住期间固定接收窗口，抬键、取消和执行失败后的清理仍使用原接收窗口。工具不会主动抢焦点、移动真实光标或注入系统级输入。wm/uia 的消息模拟不改变目标线程的全局键盘状态，依赖 `GetKeyState`、Raw Input 或系统快捷键的程序可能不响应组合键；这类限制无法用普通窗口消息消除。
+
+cdp 使用已连接页面的焦点元素，先用点击步骤或页面本身设置焦点。浏览器无需 `keyboardWindow`；使用 `options.cdpUrl` 选择页面。支持键盘事件的修饰键状态及按美式键盘映射的 Shift 字符输入，不实现输入法、任意 Unicode 文本输入或长按自动重复。
+
+默认在主屏幕工作区底部中央显示当前脚本按住的键：半透明、无标题、置顶、鼠标穿透、不抢焦点。松开后移除键帽，无按键时隐藏。`options.showKeys=false` 只关闭按键窗口；`--no-render` 关闭所有覆盖窗口。只显示脚本模拟按键，不监听真实键盘。取消时会补发尚未释放的键；接收窗口销毁或连接失效会输出清理错误，用户取消仍返回 `130`。
+
+键帽使用 ReiconFont v1.8.1，构建时内嵌，无需系统安装。字体、映射与 SIL OFL 1.1 许可位于 `assets/ReiconFont-*`。示例 `samples/keyboard-demo.json` 需先修改窗口标题，也可用 `run samples/keyboard-demo.json --dry-run` 查看计划。
+
+```powershell
+pwsh tests/run-keyboard-tests.ps1
+pwsh tests/cdp-keyboard-test.ps1  # 需要 Microsoft Edge，使用独立无头测试窗口
+```
+
+## 限制
+
+仅支持 Windows。`physical` 后端当前显式拒绝执行；多显示器与负坐标行为受实际桌面环境影响。
+
+## 多鼠标并行
+
+`mice` 可定义 1–16 只自绘鼠标，每只拥有独立颜色、起点、时间轴和输入后端；原有根 `steps` 脚本继续可用。根 `steps` 与 `mice` 只能选择一种。先运行纯移动示例：
+
+```powershell
+build\gsim-cpp.exe validate samples\multi-mouse.json
+build\gsim-cpp.exe run samples\multi-mouse.json --dry-run
+build\gsim-cpp.exe run samples\multi-mouse.json
+```
+
+每个轨道使用唯一 `id`、可选 `start: [x,y]`、`options` 和 `steps`。轨道选项继承根 `options`，可单独覆盖外观、倍速、`backend`、`keyboardWindow`、`cdpPort` 和 `cdpUrl`。命令行选项覆盖所有轨道。未指定主色时自动分色。`userActivity`、`avoidUserCursor`、`conflictRadius` 和 `conflictTimeoutMs` 统一放在根选项。
+
+画面同时运动；同一 Windows GUI 线程（可能包含多个窗口）或同一浏览器页面的输入按先到先服务排队，同刻按 `mice` 数组顺序。不同资源可以同时操作。鼠标按钮或键盘按住期间独占该资源，全部松开后释放；拖拽跨窗口仍发送到最初接收窗口。等待只冻结对应轨道，其他鼠标继续执行。持键事务中访问另一资源会明确报错；请先松开全部鼠标按钮和键盘按键。
+
+冲突等待超过 `options.conflictTimeoutMs`（默认 5000，范围 100–60000 毫秒）时停止并尝试释放所有已按下的输入，退出码 3。取消仍返回 130，脚本错误 2，环境错误 4。暂停冻结全部轨道及冲突超时；避让真实鼠标只阻塞对应轨道，松开动作优先。仲裁只覆盖本次运行中的轨道，多个独立进程与真实用户不共享锁。窗口销毁或后端断开时会报告释放失败，不能保证目标收到补发消息。
+
+按键小窗显示各轨当前模拟按键的合集（相同键帽合并）；`showKeys=false` 可单轨隐藏，`--no-render` 隐藏全部覆盖层。`--snapshot build\multi-mouse.bmp` 生成所有鼠标在名义时间轴中点的合成快照，不发送输入；实际冲突等待只在运行中发生。CDP 鼠标操作沿用元素目标方式，不支持坐标拖拽；wm/uia 仍受目标应用对窗口消息支持程度限制，不控制系统光标或主动切换前台窗口。
+
+```powershell
+pwsh tests/multi-mouse-validation.ps1
+pwsh tests/run-multi-mouse-tests.ps1
 ```

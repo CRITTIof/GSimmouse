@@ -2,9 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gsimmouse.local/schema/script.schema.json",
   "title": "GSimmouse 脚本",
-  "description": "声明式虚拟鼠标脚本。坐标为虚拟屏幕物理像素，原点为主显示器左上角。",
+  "description": "声明式虚拟鼠标与键盘脚本。坐标为虚拟屏幕物理像素，原点为主显示器左上角。",
   "type": "object",
-  "required": ["version", "steps"],
+  "required": ["version"],
+  "oneOf": [{"required": ["steps"]}, {"required": ["mice"]}],
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
@@ -12,6 +13,11 @@
     "name": { "type": "string", "maxLength": 120, "description": "脚本名，用于日志标题" },
     "description": { "type": "string", "maxLength": 2000, "description": "可选说明" },
     "options": { "$ref": "#/$defs/options" },
+    "mice": {
+      "type": "array", "minItems": 1, "maxItems": 16,
+      "description": "并行鼠标轨道，与根 steps 二选一",
+      "items": { "$ref": "#/$defs/mouse" }
+    },
     "steps": {
       "type": "array",
       "minItems": 1,
@@ -21,6 +27,78 @@
     }
   },
   "$defs": {
+    "mouse": {
+      "type": "object",
+      "required": [
+        "id",
+        "steps"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "[A-Za-z0-9_-]+"
+        },
+        "start": {
+          "$ref": "#/$defs/point"
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "speed": {
+              "$ref": "#/$defs/options/properties/speed"
+            },
+            "backend": {
+              "$ref": "#/$defs/options/properties/backend"
+            },
+            "easing": {
+              "$ref": "#/$defs/options/properties/easing"
+            },
+            "trail": {
+              "$ref": "#/$defs/options/properties/trail"
+            },
+            "scale": {
+              "$ref": "#/$defs/options/properties/scale"
+            },
+            "opacity": {
+              "$ref": "#/$defs/options/properties/opacity"
+            },
+            "cursor": {
+              "$ref": "#/$defs/options/properties/cursor"
+            },
+            "clickHoldMs": {
+              "$ref": "#/$defs/options/properties/clickHoldMs"
+            },
+            "doubleClickIntervalMs": {
+              "$ref": "#/$defs/options/properties/doubleClickIntervalMs"
+            },
+            "cdpPort": {
+              "$ref": "#/$defs/options/properties/cdpPort"
+            },
+            "cdpUrl": {
+              "$ref": "#/$defs/options/properties/cdpUrl"
+            },
+            "keyboardWindow": {
+              "$ref": "#/$defs/options/properties/keyboardWindow"
+            },
+            "showKeys": {
+              "$ref": "#/$defs/options/properties/showKeys"
+            }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        }
+      }
+    },
     "backend": {
       "type": "string",
       "enum": ["auto", "wm", "uia", "cdp", "physical"],
@@ -162,6 +240,7 @@
           "default": false,
           "description": "目标点附近有真实鼠标活动时暂缓注入，避免与用户抢同一个控件"
         },
+        "conflictTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000, "default": 5000, "description": "多轨冲突最大等待毫秒数" },
         "conflictRadius": {
           "type": "integer",
           "minimum": 8,
@@ -195,6 +274,8 @@
           "default": 9222,
           "description": "CDP 后端连接的本地调试端口（浏览器需以 --remote-debugging-port 启动）"
         },
+        "showKeys": { "type": "boolean", "default": true, "description": "显示当前模拟按键；--no-render 同时关闭此窗口" },
+        "keyboardWindow": { "type": "string", "minLength": 1, "maxLength": 200, "description": "wm/uia 键盘接收窗口标题片段；省略时使用虚拟光标命中窗口内的焦点控件" },
         "cdpUrl": {
           "type": "string",
           "maxLength": 500,
@@ -345,6 +426,81 @@
         "ms": { "type": "number", "minimum": 0, "maximum": 600000 }
       }
     },
+    "keyDownStep": {
+      "type": "object",
+      "required": [
+        "action",
+        "key"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "keyDown"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "物理键名，如 KeyA、ControlLeft、Enter；支持 A、0、Ctrl、Shift、Alt、Win、Esc 别名。"
+        }
+      }
+    },
+    "keyUpStep": {
+      "type": "object",
+      "required": [
+        "action",
+        "key"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "keyUp"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "物理键名，如 KeyA、ControlLeft、Enter；支持 A、0、Ctrl、Shift、Alt、Win、Esc 别名。"
+        }
+      }
+    },
+    "keyPressStep": {
+      "type": "object",
+      "required": [
+        "action",
+        "key"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "keyPress"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "物理键名，如 KeyA、ControlLeft、Enter；支持 A、0、Ctrl、Shift、Alt、Win、Esc 别名。"
+        },
+        "holdMs": {
+          "type": "number",
+          "minimum": 10,
+          "maximum": 60000,
+          "description": "按住毫秒数，受 speed 缩放；省略取 options.clickHoldMs。"
+        }
+      }
+    },
     "step": {
       "oneOf": [
         { "$ref": "#/$defs/moveStep" },
@@ -353,7 +509,10 @@
         { "$ref": "#/$defs/downStep" },
         { "$ref": "#/$defs/upStep" },
         { "$ref": "#/$defs/scrollStep" },
-        { "$ref": "#/$defs/waitStep" }
+        { "$ref": "#/$defs/waitStep" },
+        { "$ref": "#/$defs/keyDownStep" },
+        { "$ref": "#/$defs/keyUpStep" },
+        { "$ref": "#/$defs/keyPressStep" }
       ]
     }
   }

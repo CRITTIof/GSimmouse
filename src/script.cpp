@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 
 namespace {
 
@@ -128,6 +129,17 @@ bool parseTarget(const gjson::Value& value, TargetSelector& out, std::string& er
     out.value = stringOr(value, "value", "");
     out.window = stringOr(value, "window", "");
     return true;
+}
+
+gjson::Value mergeOptions(gjson::Value base, const gjson::Value& overrides) {
+    for (const auto& [name, value] : overrides.members) {
+        auto found = std::find_if(base.members.begin(), base.members.end(),
+            [&](const auto& item) { return item.first == name; });
+        if (found == base.members.end()) base.members.emplace_back(name, value);
+        else if (name == "cursor") found->second = mergeOptions(found->second, value);
+        else found->second = value;
+    }
+    return base;
 }
 
 }  // namespace
@@ -268,7 +280,10 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
 
         out.avoidUserCursor = booleanOr(*options, "avoidUserCursor", false);
         out.conflictRadius = static_cast<int>(numberOr(*options, "conflictRadius", 64));
+        out.conflictTimeoutMs = static_cast<int>(numberOr(*options, "conflictTimeoutMs", 5000));
         out.stopOnError = booleanOr(*options, "stopOnError", true);
+        out.keyboardWindow = stringOr(*options, "keyboardWindow", "");
+        out.showKeys = booleanOr(*options, "showKeys", true);
         out.clickHoldMs = numberOr(*options, "clickHoldMs", 60.0);
         out.doubleClickIntervalMs = numberOr(*options, "doubleClickIntervalMs", 500.0);
         out.cdpPort = static_cast<int>(numberOr(*options, "cdpPort", 9222));
@@ -278,6 +293,33 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         }
     }
 
+    if (const auto* mice = document.find("mice")) {
+        for (const auto& node : mice->items) {
+            gjson::Value child;
+            child.kind = gjson::Value::Kind::Object;
+            gjson::Value options;
+            options.kind = gjson::Value::Kind::Object;
+            if (const auto* defaults = document.find("options")) options = *defaults;
+            if (const auto* overrides = node.find("options")) options = mergeOptions(options, *overrides);
+            child.members.emplace_back("options", options);
+            child.members.emplace_back("steps", *node.find("steps"));
+            Script track;
+            if (!parseScript(child, track, error)) return false;
+            track.id = stringOr(node, "id", "");
+            track.name = track.id;
+            if (const auto* start = node.find("start")) track.start = PointI{
+                static_cast<int>(start->items[0].number), static_cast<int>(start->items[1].number)};
+            // 默认按轨分色；显式给出 primary 时尊重用户设置。
+            const auto* appearance = options.find("cursor");
+            if (!appearance || !appearance->find("primary")) {
+                static const char* colors[] = {"#4FD6FF", "#FFB454", "#C099FF", "#69E6A6", "#FF7999", "#FFF176"};
+                parseColor(colors[script.mice.size() % 6], track.options.cursor.primary);
+                track.options.cursor.secondary = track.options.cursor.primary;
+            }
+            script.mice.push_back(std::move(track));
+        }
+        return true;
+    }
     const gjson::Value* steps = document.find("steps");
     if (steps == nullptr || steps->kind != gjson::Value::Kind::Array) {
         error = "脚本缺少 steps 数组";
@@ -374,6 +416,14 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
                 }
                 step.target = selector;
             }
+        } else if (action == "keyDown" || action == "keyUp" || action == "keyPress") {
+            step.kind = action == "keyDown" ? Step::Kind::KeyDown :
+                        action == "keyUp" ? Step::Kind::KeyUp : Step::Kind::KeyPress;
+            if (!parseKey(stringOr(node, "key", ""), step.key)) {
+                error = "未知按键：" + stringOr(node, "key", "");
+                return false;
+            }
+            if (const auto* hold = node.find("holdMs")) step.holdMs = hold->number;
         } else if (action == "wait") {
             step.kind = Step::Kind::Wait;
             step.ms = numberOr(node, "ms", 0.0);
@@ -389,6 +439,11 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
 }
 
 double estimateDurationMs(const Script& script) {
+    if (!script.mice.empty()) {
+        double maximum = 0.0;
+        for (const auto& mouse : script.mice) maximum = std::max(maximum, estimateDurationMs(mouse));
+        return maximum;
+    }
     double total = 0.0;
     for (const Step& step : script.steps) {
         switch (step.kind) {
@@ -400,6 +455,9 @@ double estimateDurationMs(const Script& script) {
                 break;
             }
             case Step::Kind::Drag: total += step.dragDuration; break;
+            case Step::Kind::KeyPress: total += step.holdMs.value_or(script.options.clickHoldMs); break;
+            case Step::Kind::KeyDown:
+            case Step::Kind::KeyUp: break;
             case Step::Kind::Wait: total += step.ms; break;
             case Step::Kind::Scroll: total += 100.0; break;
             case Step::Kind::Down:
@@ -425,6 +483,40 @@ BackendKind chooseBackend(const Script& script) {
 std::vector<SchemaIssue> checkSemantics(const Script& script) {
     std::vector<SchemaIssue> issues;
 
+    if (!script.mice.empty()) {
+        std::map<std::string, std::size_t> ids;
+        std::size_t totalSteps = 0;
+        for (std::size_t i = 0; i < script.mice.size(); ++i) {
+            const auto& mouse = script.mice[i];
+            const std::string path = "$.mice[" + std::to_string(i) + "]";
+            if (!ids.emplace(mouse.id, i).second) issues.push_back({true, path + ".id", "鼠标 id 重复：" + mouse.id});
+            for (auto issue : checkSemantics(mouse)) {
+                issue.path = path + issue.path.substr(1);
+                issues.push_back(std::move(issue));
+            }
+            totalSteps += mouse.steps.size();
+        }
+        if (totalSteps > 10000) issues.push_back({true, "$.mice", "多轨总步骤数超过 10000"});
+        return issues;
+    }
+
+    std::map<std::string, std::size_t> keys;
+    for (std::size_t i = 0; i < script.steps.size(); ++i) {
+        const Step& step = script.steps[i];
+        const std::string path = "$.steps[" + std::to_string(i) + "]";
+        if (step.kind == Step::Kind::KeyDown || step.kind == Step::Kind::KeyPress) {
+            if (keys.count(step.key.code))
+                issues.push_back({true, path, "按键 " + step.key.code + " 已按下"});
+            if (step.kind == Step::Kind::KeyDown) keys.emplace(step.key.code, i);
+        } else if (step.kind == Step::Kind::KeyUp && !keys.erase(step.key.code)) {
+            issues.push_back({true, path, "keyUp 之前没有对应的 keyDown：" + step.key.code});
+        }
+    }
+    for (const auto& [code, index] : keys)
+        issues.push_back({true, "$.steps[" + std::to_string(index) + "]", "keyDown 没有对应的 keyUp：" + code});
+    if (chooseBackend(script) == BackendKind::Cdp && !script.options.keyboardWindow.empty())
+        issues.push_back({true, "$.options.keyboardWindow", "cdp 使用页面焦点，不支持 Windows 窗口标题"});
+
     // down/up 配对：未闭合的按下状态会把目标应用一直卡在“按住”。
     struct Open {
         MouseButton button;
@@ -434,6 +526,10 @@ std::vector<SchemaIssue> checkSemantics(const Script& script) {
     for (std::size_t i = 0; i < script.steps.size(); ++i) {
         const Step& step = script.steps[i];
         if (step.kind == Step::Kind::Down) {
+            if (std::any_of(open.begin(),open.end(),[&](const Open& entry){return entry.button==step.button;})) {
+                issues.push_back({true,"$.steps["+std::to_string(i)+"]","鼠标按钮重复按下"});
+                continue;
+            }
             open.push_back(Open{step.button, static_cast<int>(i)});
         } else if (step.kind == Step::Kind::Up) {
             auto found = std::find_if(open.begin(), open.end(),
@@ -502,6 +598,12 @@ std::vector<SchemaIssue> checkSemantics(const Script& script) {
 std::string describeStep(const Step& step, const Options& options) {
     char buffer[256];
     switch (step.kind) {
+        case Step::Kind::KeyDown:
+        case Step::Kind::KeyUp:
+        case Step::Kind::KeyPress:
+            return std::string(step.kind == Step::Kind::KeyDown ? "按下键 " :
+                               step.kind == Step::Kind::KeyUp ? "抬起键 " : "敲击键 ") +
+                   step.key.code + (step.label.empty() ? "" : "（" + step.label + "）");
         case Step::Kind::Move:
             std::snprintf(buffer, sizeof(buffer), "移动 (%d, %d) %.0fms", step.x, step.y,
                           step.duration / std::max(options.speed, 0.1));

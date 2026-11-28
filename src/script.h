@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "json.h"
+#include "keyboard.h"
 #include "schema.h"
 #include "win32.h"
 
@@ -78,15 +79,18 @@ struct Options {
     UserActivityPolicy userActivity = UserActivityPolicy::Ignore;
     bool avoidUserCursor = false;
     int conflictRadius = 64;
+    int conflictTimeoutMs = 5000;
     bool stopOnError = true;
     double clickHoldMs = 60.0;
     double doubleClickIntervalMs = 500.0;
     int cdpPort = 9222;
     std::optional<std::string> cdpUrl;
+    std::string keyboardWindow;
+    bool showKeys = true;
 };
 
 struct Step {
-    enum class Kind { Move, Click, Down, Up, Drag, Scroll, Wait };
+    enum class Kind { Move, Click, Down, Up, Drag, Scroll, Wait, KeyDown, KeyUp, KeyPress };
 
     Kind kind = Kind::Move;
     std::string label;
@@ -101,6 +105,7 @@ struct Step {
     MouseButton button = MouseButton::Left;
     int count = 1;
     std::optional<double> holdMs;
+    Key key;
 
     // target（click / scroll）
     std::optional<TargetSelector> target;
@@ -124,6 +129,10 @@ struct Script {
     std::string description;
     Options options;
     std::vector<Step> steps;
+    // 多轨脚本的子项均为单轨，options 已与根选项合并。
+    std::vector<Script> mice;
+    std::string id;
+    std::optional<PointI> start;
 };
 
 /// 从已通过 Schema 校验的 JSON 构造强类型脚本。

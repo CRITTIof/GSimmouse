@@ -14,7 +14,7 @@
 
 enum class Phase { Idle, Moving, Pressed, Dragging, Scrolling };
 
-enum class ActionKind { Move, ButtonDown, ButtonUp, Scroll, TargetActivate };
+enum class ActionKind { Move, ButtonDown, ButtonUp, Scroll, TargetActivate, KeyDown, KeyUp };
 
 struct Action {
     double atMs = 0.0;
@@ -28,6 +28,7 @@ struct Action {
     int dx = 0;
     int dy = 0;
     std::optional<TargetSelector> target;
+    Key key;
 };
 
 struct Segment {

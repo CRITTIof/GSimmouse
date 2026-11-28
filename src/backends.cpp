@@ -138,7 +138,141 @@ void WmBackend::excludeWindow(HWND hwnd) {
     }
 }
 
+bool WmBackend::inputResource(int x, int y, bool keyboard,
+                              const std::optional<TargetSelector>&,
+                              std::string& resource, std::string& error) {
+    HWND hwnd = nullptr;
+    if (keyboard && !keyTargets_.empty()) {
+        const auto& pinned = keyTargets_.begin()->second;
+        DWORD process = 0;
+        if (!IsWindow(pinned.hwnd) || GetWindowThreadProcessId(pinned.hwnd,&process)!=pinned.thread || process!=pinned.process) {
+            error = "原键盘窗口已失效"; return false;
+        }
+        hwnd = pinned.hwnd;
+    } else if (keyboard && !keyboardWindow_.empty()) {
+        hwnd = findWindowByTitle(keyboardWindow_);
+        if (!hwnd) { error = "未找到键盘接收窗口：" + keyboardWindow_; return false; }
+    } else if (!resolve(x,y,hwnd,error)) return false;
+    DWORD process = 0;
+    const DWORD thread = GetWindowThreadProcessId(hwnd,&process);
+    if (!thread || !process) { error = "无法取得目标窗口身份"; return false; }
+    resource = "win:" + std::to_string(process) + ":" + std::to_string(thread);
+    return true;
+}
+
+bool UiaBackend::inputResource(int x, int y, bool keyboard,
+                               const std::optional<TargetSelector>& target,
+                               std::string& resource, std::string& error) {
+    if (!keyboard && target) {
+        void* raw=nullptr;
+        if (!findElement(*target,&raw,error)) return false;
+        auto* element=static_cast<IUIAutomationElement*>(raw);
+        IUIAutomationTreeWalker* walker=nullptr;
+        static_cast<IUIAutomation*>(automation_)->get_ControlViewWalker(&walker);
+        HWND hwnd=nullptr;
+        // 无 HWND 的逻辑控件沿 UIA 树寻找原生宿主，不能按屏幕遮挡关系推断。
+        for (int depth=0;element && depth<64;++depth) {
+            UIA_HWND native=nullptr;
+            if (SUCCEEDED(element->get_CurrentNativeWindowHandle(&native)) && native) {
+                hwnd=reinterpret_cast<HWND>(native); break;
+            }
+            IUIAutomationElement* parent=nullptr;
+            if (walker) walker->GetParentElement(element,&parent);
+            element->Release(); element=parent;
+        }
+        if (element) element->Release();
+        if (walker) walker->Release();
+        DWORD process=0;
+        const DWORD thread=hwnd ? GetWindowThreadProcessId(hwnd,&process) : 0;
+        if (!thread || !process) { error="无法确定 UIA 目标的原生窗口身份"; return false; }
+        resource="win:"+std::to_string(process)+":"+std::to_string(thread);
+        return true;
+    }
+    return coordinates_.inputResource(x,y,keyboard,std::nullopt,resource,error);
+}
+
+bool WmBackend::keyDown(const Key& key, int x, int y, std::string& error) {
+    if (keyTargets_.count(key.code)) { error = "按键已按下：" + key.code; return false; }
+    HWND hwnd = nullptr;
+    if (!keyTargets_.empty()) {
+        const auto& pinned = keyTargets_.begin()->second;
+        DWORD process = 0;
+        if (!IsWindow(pinned.hwnd) || GetWindowThreadProcessId(pinned.hwnd, &process) != pinned.thread || process != pinned.process) {
+            error = "按住按键的原接收窗口已失效"; return false;
+        }
+        hwnd = pinned.hwnd;
+    } else {
+        if (keyboardWindow_.empty()) {
+            if (!resolve(x,y,hwnd,error)) return false;
+        } else {
+            hwnd = findWindowByTitle(keyboardWindow_);
+            if (!hwnd) { error = "未找到键盘接收窗口：" + keyboardWindow_; return false; }
+        }
+        const HWND root = GetAncestor(hwnd, GA_ROOT);
+        GUITHREADINFO info{}; info.cbSize = sizeof(info);
+        if (GetGUIThreadInfo(GetWindowThreadProcessId(root, nullptr), &info) && info.hwndFocus &&
+            GetAncestor(info.hwndFocus, GA_ROOT) == root) hwnd = info.hwndFocus;
+    }
+    const HWND root = GetAncestor(hwnd, GA_ROOT);
+    if (excluded_.count(hwnd) || excluded_.count(root) || !IsWindowVisible(hwnd) ||
+        !IsWindowEnabled(hwnd) || IsIconic(root) || targetHigherPrivilege(hwnd)) {
+        error = "键盘接收窗口不可用、为覆盖层或权限不足"; return false;
+    }
+    if (classNameOf(root).rfind(L"Chrome_WidgetWin",0)==0) {
+        error = "Chromium 键盘输入请使用 cdp 后端"; return false;
+    }
+    bool alt = key.modifier == 1;
+    for (const auto& [code, destination] : keyTargets_) {
+        Key held; if (parseKey(code, held) && held.modifier == 1) alt = true;
+        (void)destination;
+    }
+    // Ctrl+Alt 组合按普通键消息处理，F10/Alt 按系统键消息处理。
+    bool control = key.modifier == 2;
+    for (const auto& [code, destination] : keyTargets_) {
+        Key held; if (parseKey(code, held) && held.modifier == 2) control = true;
+        (void)destination;
+    }
+    DWORD process=0;
+    const DWORD thread=GetWindowThreadProcessId(hwnd,&process);
+    const bool system=(alt && !control) || key.vk==VK_F10;
+    keyTargets_.emplace(key.code, KeyDestination{hwnd,thread,process,system});
+    const LPARAM flags = 1 | (static_cast<LPARAM>(key.scan)<<16) |
+        (key.extended ? (1LL<<24) : 0) | (alt && system && key.modifier!=1 ? (1LL<<29) : 0);
+    return post(hwnd,system ? WM_SYSKEYDOWN : WM_KEYDOWN,key.vk,flags,error);
+}
+
+bool WmBackend::keyUp(const Key& key, std::string& error) {
+    const auto found=keyTargets_.find(key.code);
+    if (found==keyTargets_.end()) return true;
+    const auto destination=found->second;
+    DWORD process=0;
+    if (!IsWindow(destination.hwnd) || GetWindowThreadProcessId(destination.hwnd,&process)!=destination.thread || process!=destination.process) {
+        keyTargets_.erase(found);
+        error = "抬键失败：原接收窗口已销毁"; return false;
+    }
+    bool alt=false;
+    for (const auto& [code, target] : keyTargets_) {
+        Key held; if (parseKey(code,held) && held.modifier==1) alt=true;
+        (void)target;
+    }
+    const LPARAM flags=1 | (static_cast<LPARAM>(key.scan)<<16) |
+        (key.extended ? (1LL<<24) : 0) | (destination.system && alt ? (1LL<<29) : 0) |
+        (1LL<<30) | (1LL<<31);
+    if (!post(destination.hwnd,destination.system ? WM_SYSKEYUP : WM_KEYUP,key.vk,flags,error)) return false;
+    keyTargets_.erase(found);
+    return true;
+}
+
 bool WmBackend::resolve(int x, int y, HWND& hwnd, std::string& error) {
+    if (mouseTarget_) {
+        DWORD process=0;
+        if (!IsWindow(mouseTarget_->hwnd) ||
+            GetWindowThreadProcessId(mouseTarget_->hwnd,&process)!=mouseTarget_->thread || process!=mouseTarget_->process) {
+            error = "原鼠标接收窗口已失效"; return false;
+        }
+        hwnd=mouseTarget_->hwnd;
+        return true;
+    }
     POINT point{x, y};
     hwnd = WindowFromPoint(point);
     if (hwnd == nullptr) {
@@ -188,6 +322,7 @@ bool WmBackend::post(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
 }
 
 bool WmBackend::move(int x, int y, unsigned buttons, std::string& error) {
+    mouseX_=x; mouseY_=y;
     HWND hwnd = nullptr;
     if (!resolve(x, y, hwnd, error)) {
         return false;
@@ -203,6 +338,7 @@ bool WmBackend::move(int x, int y, unsigned buttons, std::string& error) {
 
 bool WmBackend::buttonDown(int x, int y, MouseButton button, bool multiClick,
                            std::string& error) {
+    mouseX_=x; mouseY_=y;
     HWND hwnd = nullptr;
     if (!resolve(x, y, hwnd, error)) {
         return false;
@@ -212,11 +348,18 @@ bool WmBackend::buttonDown(int x, int y, MouseButton button, bool multiClick,
         error = "ScreenToClient 失败";
         return false;
     }
-    return post(hwnd, downMessage(button, multiClick), static_cast<WPARAM>(keyState(button)),
+    if (mouseButtons_ & keyState(button)) { error = "鼠标按钮已按下"; return false; }
+    DWORD process=0;
+    const DWORD thread=GetWindowThreadProcessId(hwnd,&process);
+    mouseTarget_=KeyDestination{hwnd,thread,process,false};
+    mouseButtons_ |= keyState(button);
+    return post(hwnd, downMessage(button, multiClick), static_cast<WPARAM>(mouseButtons_),
                 makeLParam(client.x, client.y), error);
 }
 
 bool WmBackend::buttonUp(int x, int y, MouseButton button, std::string& error) {
+    mouseX_=x; mouseY_=y;
+    if (!(mouseButtons_ & keyState(button))) return true;
     HWND hwnd = nullptr;
     if (!resolve(x, y, hwnd, error)) {
         return false;
@@ -226,7 +369,18 @@ bool WmBackend::buttonUp(int x, int y, MouseButton button, std::string& error) {
         error = "ScreenToClient 失败";
         return false;
     }
-    return post(hwnd, upMessage(button), 0, makeLParam(client.x, client.y), error);
+    const unsigned remaining = mouseButtons_ & ~static_cast<unsigned>(keyState(button));
+    if (!post(hwnd, upMessage(button), remaining, makeLParam(client.x, client.y), error)) return false;
+    mouseButtons_=remaining;
+    if (!mouseButtons_) mouseTarget_.reset();
+    return true;
+}
+
+bool WmBackend::releasePendingMouse(std::string& error) {
+    bool ok=true;
+    for (auto button : {MouseButton::Middle,MouseButton::Right,MouseButton::Left})
+        if ((mouseButtons_ & keyState(button)) && !buttonUp(mouseX_,mouseY_,button,error)) ok=false;
+    return ok;
 }
 
 bool WmBackend::scroll(int x, int y, int deltaX, int deltaY, std::string& error) {
@@ -397,7 +551,9 @@ bool UiaBackend::activateTarget(const TargetSelector& target, MouseButton button
         }
     }
 
+    const bool visible=coordinateTargetVisible(element,center,error);
     automationElement->Release();
+    if (!visible) return false;
 
     // 右键 / 连击没有对应模式，退回元素中心坐标注入。
     if (!coordinates_.buttonDown(center.x, center.y, button, multiClick, error)) {
@@ -414,12 +570,32 @@ bool UiaBackend::scrollTarget(const TargetSelector& target, int deltaX, int delt
         return false;
     }
     PointI center;
-    const bool ok = elementCenter(element, center, error);
+    const bool ok = elementCenter(element, center, error) && coordinateTargetVisible(element,center,error);
     static_cast<IUIAutomationElement*>(element)->Release();
     if (!ok) {
         return false;
     }
     return coordinates_.scroll(center.x, center.y, deltaX, deltaY, error);
+}
+
+bool UiaBackend::coordinateTargetVisible(void* raw, const PointI& point, std::string& error) {
+    auto* automation=static_cast<IUIAutomation*>(automation_);
+    IUIAutomationElement* hit=nullptr;
+    IUIAutomationTreeWalker* walker=nullptr;
+    automation->ElementFromPoint(POINT{point.x,point.y},&hit);
+    automation->get_ControlViewWalker(&walker);
+    bool matches=false;
+    for (int depth=0;hit && depth<64;++depth) {
+        BOOL same=FALSE;
+        if (SUCCEEDED(automation->CompareElements(static_cast<IUIAutomationElement*>(raw),hit,&same)) && same) { matches=true; break; }
+        IUIAutomationElement* parent=nullptr;
+        if (walker) walker->GetParentElement(hit,&parent);
+        hit->Release(); hit=parent;
+    }
+    if (hit) hit->Release();
+    if (walker) walker->Release();
+    if (!matches) error="UIA 元素中心被遮挡，拒绝向其他控件发送坐标输入";
+    return matches;
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +859,7 @@ CdpBackend::CdpBackend(int port, const std::optional<std::string>& urlContains,
               [](const Candidate& a, const Candidate& b) { return a.url < b.url; });
     const Candidate& page = candidates.front();
     pageUrl_ = page.url;
+    inputResource_ = "cdp:" + page.wsUrl;
 
     WsEndpoint endpoint;
     if (!parseWsUrl(page.wsUrl, endpoint)) {
@@ -699,9 +876,26 @@ CdpBackend::CdpBackend(int port, const std::optional<std::string>& urlContains,
 }
 
 CdpBackend::~CdpBackend() {
+    std::string ignored;
+    releasePendingMouse(ignored);
     if (impl_ != nullptr) {
         impl_->close();
     }
+}
+
+bool CdpBackend::releasePendingMouse(std::string& error) {
+    if (!pendingMouseRelease_) return true;
+    gjson::Value ignored;
+    if (!impl_->call("Input.dispatchMouseEvent",*pendingMouseRelease_,ignored,error)) return false;
+    pendingMouseRelease_.reset();
+    return true;
+}
+
+bool CdpBackend::inputResource(int, int, bool, const std::optional<TargetSelector>&,
+                               std::string& resource, std::string& error) {
+    if (!connected_) { error = "CDP 未连接"; return false; }
+    resource=inputResource_;
+    return true;
 }
 
 bool CdpBackend::move(int, int, unsigned, std::string& error) {
@@ -796,12 +990,18 @@ bool CdpBackend::activateTarget(const TargetSelector& target, MouseButton button
             "\",\"buttons\":" + std::to_string(buttons) + ",\"clickCount\":" +
             std::to_string(clickCount) + "}";
         gjson::Value ignored;
-        std::string dispatchError;
-        return impl_->call("Input.dispatchMouseEvent", params, ignored, dispatchError);
+        if (std::string(type)=="mousePressed") {
+            pendingMouseRelease_=std::string("{\"type\":\"mouseReleased\",\"x\":")+std::to_string(x->number)+
+                ",\"y\":"+std::to_string(y->number)+",\"button\":\""+name+"\",\"buttons\":0,\"clickCount\":"+std::to_string(clickCount)+"}";
+        }
+        const bool ok=impl_->call("Input.dispatchMouseEvent",params,ignored,error);
+        if (ok && std::string(type)=="mouseReleased") pendingMouseRelease_.reset();
+        return ok;
     };
 
     // 与真实鼠标一致：先移动、再按下、最后抬起。
-    if (!dispatch("mouseMoved", 0) || !dispatch("mousePressed", 1) ||
+    const int buttonMask=button==MouseButton::Right ? 2 : button==MouseButton::Middle ? 4 : 1;
+    if (!dispatch("mouseMoved", 0) || !dispatch("mousePressed", buttonMask) ||
         !dispatch("mouseReleased", 0)) {
         error = "CDP 派发点击事件失败";
         return false;
@@ -864,6 +1064,37 @@ std::string CdpBackend::buildElementExpression(const std::string& selector) {
         "screenY: (window.screenY + chromeHeight + y) * dpr };\n"
         "})()";
     return prefix + jsonEscape(selector) + suffix;
+}
+
+bool CdpBackend::dispatchKey(const Key& key, bool down, std::string& error) {
+    const unsigned modifiers=keyModifiers(pressedKeys_);
+    const std::string text=down ? keyText(key,modifiers) : std::string{};
+    std::string params="{\"type\":\"" + std::string(down ? (text.empty() ? "rawKeyDown" : "keyDown") : "keyUp") +
+        "\",\"key\":\"" + jsonEscape(keyValue(key,modifiers)) + "\",\"code\":\"" + jsonEscape(key.code) +
+        "\",\"windowsVirtualKeyCode\":" + std::to_string(key.vk) +
+        ",\"modifiers\":" + std::to_string(modifiers) + ",\"location\":" + std::to_string(key.location) +
+        ",\"isKeypad\":" + (key.location==3 ? "true" : "false");
+    if (!text.empty()) params += ",\"text\":\"" + jsonEscape(text) + "\",\"unmodifiedText\":\"" + jsonEscape(keyText(key,0)) + "\"";
+    params += "}";
+    gjson::Value ignored;
+    return impl_->call("Input.dispatchKeyEvent",params,ignored,error);
+}
+
+bool CdpBackend::keyDown(const Key& key, int x, int y, std::string& error) {
+    (void)x; (void)y;
+    if (std::any_of(pressedKeys_.begin(),pressedKeys_.end(),[&](const Key& held){return held.code==key.code;})) {
+        error="按键已按下："+key.code; return false;
+    }
+    // 发送后超时也可能已生效，保留状态供退出时补发 keyUp。
+    pressedKeys_.push_back(key);
+    return dispatchKey(key,true,error);
+}
+
+bool CdpBackend::keyUp(const Key& key, std::string& error) {
+    const auto before=pressedKeys_;
+    std::erase_if(pressedKeys_,[&](const Key& held){return held.code==key.code;});
+    if (!dispatchKey(key,false,error)) { pressedKeys_=before; return false; }
+    return true;
 }
 
 std::unique_ptr<Backend> createBackend(BackendKind kind, const Options& options,

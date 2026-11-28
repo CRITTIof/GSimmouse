@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "三只自绘鼠标并行移动",
+  "description": "只移动，不点击；三个轨道同时开始，颜色默认区分。请按屏幕大小调整坐标。",
+  "options": {
+    "backend": "wm",
+    "trail": true,
+    "userActivity": "ignore",
+    "conflictTimeoutMs": 5000
+  },
+  "mice": [
+    {
+      "id": "blue",
+      "start": [300, 300],
+      "steps": [
+        { "action": "move", "x": 850, "y": 350, "duration": 2500 },
+        { "action": "move", "x": 300, "y": 500, "duration": 2500 },
+        { "action": "wait", "ms": 1000 }
+      ]
+    },
+    {
+      "id": "orange",
+      "start": [450, 500],
+      "steps": [
+        { "action": "move", "x": 950, "y": 550, "duration": 2500 },
+        { "action": "move", "x": 450, "y": 300, "duration": 2500 },
+        { "action": "wait", "ms": 1000 }
+      ]
+    },
+    {
+      "id": "purple",
+      "start": [600, 650],
+      "options": { "scale": 1.3 },
+      "steps": [
+        { "action": "move", "x": 1100, "y": 650, "duration": 2500 },
+        { "action": "move", "x": 600, "y": 450, "duration": 2500 },
+        { "action": "wait", "ms": 1000 }
+      ]
+    }
+  ]
+}

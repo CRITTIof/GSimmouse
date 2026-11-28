@@ -104,6 +104,20 @@ bool Timeline::build(const Script& script, double startX, double startY,
         };
 
         switch (step.kind) {
+            case Step::Kind::KeyDown:
+            case Step::Kind::KeyUp:
+            case Step::Kind::KeyPress: {
+                auto keyAction = [&](ActionKind kind) {
+                    addAction(kind, time, x, y, held, false, 0, 0, std::nullopt);
+                    actions_.back().key = step.key;
+                };
+                keyAction(step.kind == Step::Kind::KeyUp ? ActionKind::KeyUp : ActionKind::KeyDown);
+                if (step.kind == Step::Kind::KeyPress) {
+                    addIdle(scaled(step.holdMs.value_or(options.clickHoldMs)));
+                    keyAction(ActionKind::KeyUp);
+                }
+                break;
+            }
             case Step::Kind::Move:
                 addSegment(scaled(step.duration), step.x, step.y,
                            isHeld ? Phase::Dragging : Phase::Moving, held,

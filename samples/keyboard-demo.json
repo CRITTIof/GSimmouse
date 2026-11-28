@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "键盘组合键与键帽显示",
+  "description": "将 keyboardWindow 改为目标窗口标题片段；示例显示 Ctrl+Shift+K，按住期间可与鼠标步骤组合。",
+  "options": {
+    "backend": "wm",
+    "keyboardWindow": "GSimmouse keyboard test receiver",
+    "showKeys": true
+  },
+  "steps": [
+    { "action": "keyDown", "key": "Ctrl" },
+    { "action": "keyDown", "key": "Shift" },
+    { "action": "keyPress", "key": "KeyK", "holdMs": 1500 },
+    { "action": "keyUp", "key": "Shift" },
+    { "action": "keyUp", "key": "Ctrl" },
+    { "action": "wait", "ms": 500 },
+    { "action": "keyPress", "key": "Enter", "holdMs": 800 }
+  ]
+}

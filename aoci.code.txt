@@ -1,0 +1,67 @@
+#AOCI-CODE-VOLUME: 1
+
+===/<repository>/===
+.gitattributes[FV4T]: F:统一文本检出换行为LF以保持AOCI原始字节基线跨平台一致 | R:- | A:* text=auto eol=lf | S:-
+.gitignore[FV4T]: F:排除构建产物、测试输出、编辑器状态和机器绑定的Codex配置 | R:code:build.ps1 | A:build/,tests/*.exe,.codex/config.toml | S:-
+AGENTS.md[SC7S]: F:规定Windows C++项目修改、验证及AOCI认知使用与维护流程 | R:code:build.ps1,code:schema/script.schema.json | A:项目约定,AOCI仓库认知 | S:压缩恢复必须新建完整Overview交付并只认证一次；机器Guide决定批次及安全停点，不能用历史摘要替代当前收据
+README.md[SU6S]: F:说明构建运行、鼠标键盘脚本、多鼠标冲突规则及后端限制 | R:code:build.ps1,code:src/main.cpp,code:samples/multi-mouse.json | A:构建,使用,键盘模拟与按键显示,多鼠标并行 | S:wm/uia消息不改变全局键态；多轨互斥仅覆盖一次运行，CDP鼠标仍使用元素目标
+build.ps1[OV7T]: F:生成SVG、Schema和字体资源并通过MSVC构建含多鼠标调度的独立Windows程序 | R:code:schema/script.schema.json,code:src/main.cpp,code:src/multi_mouse.cpp | A:pwsh build.ps1,-DynamicCrt | S:Schema按行生成相邻字符串规避MSVC单字面量限制；默认静态CRT，生成资源位于build
+
+===/<repository>/assets/===
+ReiconFont-LICENSE.txt[SC4T]: F:保留ReiconFont及其Noto和JetBrains字体来源的版权和SIL OFL 1.1许可 | R:code:build.ps1 | A:版权声明,PERMISSION & CONDITIONS | S:字体可随软件内嵌分发，但须保留版权与许可，不能单独销售字体
+ReiconFont-MAPPING.md[SU5M]: F:说明ReiconFont v1.8.1的物理键、ASCII别名、PUA键帽与图标映射 | R:code:src/keyboard.cpp,code:src/key_overlay.cpp | A:PUA码位表,event.code映射,字体信息 | S:ASCII字母数字直接显示键帽，左右同名物理键复用字形；字体不能当普通正文字体使用
+
+===/<repository>/docs/===
+keyboard-implementation.md[SU4T]: F:记录已确认键盘模拟、半透明键帽窗口设计及实施验证顺序 | R:code:src/keyboard.h,code:src/backends.h | A:已确认设计,实施顺序,约束 | S:后端不使用SendInput，不改变前台窗口；普通窗口消息无法保证依赖全局状态的快捷键生效
+multi-mouse-design.md[SW5T]: F:记录多鼠标脚本、目标互斥、局部等待、清理规则与验证范围 | R:code:src/multi_mouse.cpp,code:src/backends.cpp | A:冲突规则,脚本,实施计划,边界,验证记录 | S:协调范围为一次程序运行；同一GUI线程或页面不能同时接受独立拖拽
+
+===/<repository>/samples/===
+browser-cdp.json[FU3T]: F:演示通过CDP选择器点击浏览器页面主体 | R:code:schema/script.schema.json,code:src/backends.cpp | A:options.backend=cdp,target.selector=body | S:需先打开带9222调试端口的浏览器页面
+cancel-policy.json[FR3T]: F:用二十秒等待演示真实输入触发取消策略 | R:code:src/main.cpp | A:options.userActivity=cancel | S:-
+cdp-button.json[FU3T]: F:演示通过CDP点击页面中的go按钮 | R:code:src/backends.cpp | A:options.backend=cdp,target.selector=#go | S:-
+custom-cursor.json[FU3T]: F:演示放大Mouse01、橙金渐变和自定义描边的鼠标脚本 | R:code:src/render.cpp,code:src/script.cpp | A:options.cursor,options.scale | S:-
+double-click.json[FU3T]: F:演示同一位置双击与三击及两次操作间等待 | R:code:src/timeline.cpp,code:src/backends.cpp | A:click.count=2,click.count=3 | S:-
+drag-drop.json[FU3T]: F:演示缓动拖拽、自动松开及拖拽后的点击 | R:code:src/timeline.cpp | A:drag.to,drag.duration,drag.easing | S:-
+easing-curves.json[FU3T]: F:用四段移动比较全局预设曲线和逐步自定义贝塞尔曲线 | R:code:src/script.cpp | A:options.easing,steps.easing | S:-
+edge-bottom-right.json[FU3T]: F:将虚拟光标瞬移到3839乘2159位置并停留以检查右下边界 | R:code:src/render.cpp | A:move(3839,2159),wait(1000) | S:-
+edge-negative.json[FU3T]: F:将虚拟光标瞬移到负横坐标以检查左侧副屏绘制 | R:code:src/render.cpp | A:move(-600,300),wait(1000) | S:-
+edge-top-left.json[FU3T]: F:将虚拟光标瞬移到原点并停留以检查左上边界 | R:code:src/render.cpp | A:move(0,0),wait(1000) | S:-
+hello.json[FU4T]: F:串联移动、点击、等待、拖拽与滚动展示基础脚本和暂停策略 | R:code:schema/script.schema.json,code:src/timeline.cpp | A:version=1,options.userActivity=pause | S:-
+invalid.json[TU4T]: F:提供小数坐标、未知属性、缺失滚动参数、越界连击和未知动作的诊断反例 | R:code:src/schema.cpp,code:schema/script.schema.json | A:validate samples/invalid.json | S:该示例预期校验失败并返回2，不能当有效脚本修正
+keyboard-demo.json[FU5T]: F:演示按住Ctrl与Shift敲击K、逆序抬键，再敲击Enter并显示键帽 | R:code:src/keyboard.cpp,code:src/key_overlay.cpp,code:src/timeline.cpp | A:options.keyboardWindow,keyDown,keyPress,keyUp | S:默认标题指向测试接收窗口，实际运行需改为目标标题；演练可用dry-run而不发送输入
+multi-monitor.json[FU3T]: F:演示虚拟光标从主屏移动到负横坐标副屏再返回 | R:code:src/win32.cpp,code:src/render.cpp | A:move(200,300),move(-600,300) | S:-
+multi-mouse.json[FU4T]: F:演示三只不同颜色和起点的自绘鼠标同时往返移动并停留 | R:code:src/multi_mouse.cpp,code:schema/script.schema.json | A:mice,id,start,options.scale | S:仅移动不点击；坐标需按实际屏幕大小调整
+overlay-demo.json[FU3T]: F:用四秒缓动移动和三秒停留演示桌面覆盖层 | R:code:src/render.cpp | A:options.easing= easeInOutSine | S:-
+parallel.json[FR4T]: F:演示忽略全局用户活动但在动作点附近短暂避让的并行脚本 | R:code:src/main.cpp | A:userActivity=ignore,avoidUserCursor=true,conflictRadius=80 | S:-
+scroll-page.json[FU3T]: F:演示移动到内容区域后分段滚动与反向回滚 | R:code:src/backends.cpp,code:src/timeline.cpp | A:scroll.dy=-3,scroll.dy=2 | S:-
+slow-motion.json[FU3T]: F:以半速和放大光标比较四种预设缓动及轨迹 | R:code:src/script.cpp,code:src/render.cpp | A:speed=0.5,scale=1.4 | S:-
+still-demo.json[FU4T]: F:将虚拟光标固定在900乘700位置停留六秒供覆盖层和取消测试使用 | R:code:tests/cancel-test.cpp,code:src/main.cpp | A:move.duration=0,wait.ms=6000 | S:-
+uia-name.json[FU3T]: F:演示在指定测试窗口中按名称定位并触发UIA按钮 | R:code:src/backends.cpp | A:backend=uia,target.by=name,target.window | S:-
+visual-test.json[FU3T]: F:将虚拟光标停在1200乘900位置十二秒供视觉检查 | R:code:src/render.cpp | A:move.duration=0,wait.ms=12000 | S:-
+yield-to-user.json[FR4T]: F:演示真实输入触发暂停并在动作点附近避让的四段移动 | R:code:src/main.cpp,code:src/script.cpp | A:userActivity=pause,avoidUserCursor=true | S:暂停与局部避让叠加可能长时间等待，语义校验会发出警告
+
+===/<repository>/schema/===
+script.schema.json[FC8L]: F:定义单轨或多鼠标版本一脚本结构、选项继承入口与鼠标键盘动作联合 | R:code:src/schema.cpp,code:src/script.cpp,code:build.ps1 | A:steps与mice互斥,$defs/mouse,$defs/options,$defs/step | S:多轨限1至16只且活动策略仅在根配置；唯一id和跨步骤配对由语义层检查；构建生成内嵌Schema
+
+===/<repository>/src/===
+backends.cpp[IM8L]: F:实现WM、UIA和CDP鼠标键盘输入、目标资源身份、接收窗口固定及部分失败清理 | R:code:src/backends.h,code:src/multi_mouse.cpp,code:src/keyboard.cpp,code:src/win32.cpp | A:inputResource,releasePendingMouse,createBackend | S:WM按住时固定HWND及进程线程；UIA资源沿元素树找宿主且坐标回退拒绝遮挡；CDP以真实调试端点互斥并保留待抬键鼠标状态；消息不改变全局键态，physical拒绝
+backends.h[IU8S]: F:定义鼠标键盘后端契约、输入资源识别和待释放鼠标状态 | R:code:src/backends.cpp,code:src/script.h,code:src/multi_mouse.cpp | A:Backend,inputResource,releasePendingMouse,WmBackend,UiaBackend,CdpBackend | S:UIA键盘及坐标复用WM；原窗口身份和CDP待补发释放由各后端持有；多轨执行器负责仲裁
+json.h[CG6M]: F:提供无第三方依赖的 JSON 值模型与递归解析器 | R:code:src/script.cpp,code:src/schema.cpp | A:解析对象、数组、字符串、数字和字面值，报告字符位置错误 | S:接受 UTF-8 BOM；UTF-16 高低代理必须配对；对象成员保留顺序与重复键，find 返回首项；嵌套超过64层拒绝
+key_overlay.cpp[IU6T]: F:渲染当前模拟按键的独立分层键帽窗口 | R:code:src/key_overlay.h,code:src/win32.cpp,code:src/keyboard.h | A:加载内嵌字体、测量换行、合成预乘透明像素并提交，空按键列表隐藏窗口 | S:字体通过 AddFontMemResourceEx 仅注册当前进程，析构移除；定位主显示器工作区底部，避免任务栏
+key_overlay.h[IU5T]: F:声明按键显示窗口生命周期及按键列表更新接口 | R:code:src/key_overlay.cpp,code:src/keyboard.h,code:src/win32.h | A:持有内存字体资源、字体句柄与分层窗口，向执行器暴露窗口句柄 | S:窗口句柄供后端排除命中；资源由析构函数释放
+keyboard.cpp[DH7S]: F:统一解析物理键名并映射 Windows、CDP 和键帽参数 | R:code:src/keyboard.h,code:src/backends.cpp,code:src/key_overlay.cpp | A:规范化别名，计算扫描码、修饰位、键位置及带 Shift 的键值和文本 | S:映射使用固定美式键位，不查询系统布局；Ctrl、Alt 或 Meta 存在时不生成文本；Enter 文本为回车；左右修饰键保留不同 code
+keyboard.h[DH6T]: F:声明跨后端共享的物理按键数据和解析接口 | R:code:src/keyboard.cpp,code:src/script.h | A:Key 同时携带 code、文本、虚拟键、扫描码、字形、扩展标记和键位置 | S:modifier 使用 CDP 位值 Alt=1、Ctrl=2、Meta=4、Shift=8；按键身份用 code
+main.cpp[EU9L]: F:组织CLI校验、命令行覆盖、单鼠标执行及多鼠标执行器分派 | R:code:src/script.cpp,code:src/schema.cpp,code:src/timeline.cpp,code:src/backends.cpp,code:src/render.cpp,code:src/key_overlay.cpp,code:src/multi_mouse.cpp | A:validate,run,backends,execute,runCommand | S:退出码成功0、脚本2、执行3、环境4、取消130；命令行覆盖全部轨并重新语义校验；单轨先提交画面再注入，持键逆序释放；DPI声明先于窗口创建
+multi_mouse.cpp[AW8M]: F:编排多鼠标独立时间轴与渲染、输入公平仲裁、局部冻结、合成快照及退出清理 | R:code:src/multi_mouse.h,code:src/backends.h,code:src/timeline.h,code:src/render.h,code:src/key_overlay.h | A:InputArbiter::acquire,InputArbiter::release,runMultiMouse | S:同资源FIFO且同刻按轨顺序；持键事务只占一个资源，跨资源失败；等待仅冻结本轨，暂停冻结冲突超时；复合点击清理由后端补发；快照不发送输入
+multi_mouse.h[AW7T]: F:声明一次运行内的输入仲裁器与多鼠标执行入口 | R:code:src/multi_mouse.cpp,code:src/script.h | A:InputArbiter,MultiMouseRunOptions,runMultiMouse | S:资源按字符串区分，持有者可以越过队列完成原事务；执行入口读取共享原子取消标记
+render.cpp[DU7L]: F:用 Direct2D 将光标、轨迹和点击滚动波纹绘制到离屏画布并导出 BMP | R:code:src/render.h,code:src/svg.h,code:src/timeline.h | A:构建几何与画刷，按帧计算场景边界，绘制缩放和按下反馈，保存中灰背景快照 | S:内部画布固定512方形且使用预乘 BGRA；SVG 高度归一为24设计单位；缩放只影响图形；屏幕边界裁内容；轨迹随历史 render 调用积累
+render.h[DU6T]: F:声明渲染器、场景边界及画布快照接口 | R:code:src/render.cpp,code:src/timeline.h,code:src/svg.h | A:持有 Direct2D 资源、外观选项、轨迹样本和外部画布指针 | S:画布为调用方所有的32位自上而下 DIB；快照读取最近一次绑定画布，需先 attachCanvas
+schema.cpp[DC7M]: F:执行脚本所需 JSON Schema 子集校验并产生带路径错误 | R:code:src/schema.h,code:src/json.h,code:schema/script.schema.json | A:递归验证类型、引用、联合、属性、数组、数值和字符串限制，解析内嵌协议 Schema | S:仅解析本地井号引用，无法解析的引用直接返回；非法正则不阻断脚本；动作 oneOf 按 action 定位分支；不承担跨步骤配对校验
+schema.h[DC6T]: F:声明 Schema 问题结构和文档校验公共接口 | R:code:src/schema.cpp,code:src/json.h,code:src/script.cpp | A:提供任意 Schema 文档校验与内嵌脚本 Schema 便捷校验入口 | S:issues 参数追加结果而非清空，问题按遍历顺序返回；SchemaIssue.error 区分错误与警告
+script.cpp[DB8L]: F:解析单轨及多鼠标脚本，合并选项并校验配对、后端兼容、轨道身份和时长 | R:code:src/script.h,code:src/keyboard.cpp,code:schema/script.schema.json,code:src/timeline.cpp | A:parseScript,checkSemantics,chooseBackend,estimateDurationMs | S:子轨options已合并根配置，cursor字段深合并；无主色时轮换配色；多轨总步骤限10000，估时取各轨最大且不含目标飞行和冲突等待；auto按首目标选后端
+script.h[DB8S]: F:定义鼠标键盘动作、选项、目标和带独立起点的多鼠标强类型脚本模型 | R:code:src/script.cpp,code:schema/script.schema.json,code:src/keyboard.h,code:src/timeline.h | A:Options,Step,Script,parseScript,checkSemantics,estimateDurationMs | S:解析前须Schema通过；mice子项仅为单轨且options已合并；showKeys默认真，keyboardWindow空时按命中焦点；输入失败仍全局中止
+svg.h[KU6M]: F:把光标 SVG 路径子集转换为几何命令和采样包围盒 | R:code:src/render.cpp,code:src/main.cpp | A:解析绝对或相对 M、L、H、V、C、S、Q、T、Z，展开直线和曲线控制点 | S:弧线 A/a 显式报错；包围盒用三次32段、二次24段采样，仅用于取景和缩放，不改变绘制曲线
+timeline.cpp[DW8M]: F:编译脚本为视觉片段、输入动作、波纹和步骤时间区间 | R:code:src/timeline.h,code:src/script.cpp,code:src/main.cpp | A:按倍速规划移动点击拖拽滚动与按键，二分采样帧，收集有效波纹 | S:目标点击滚动先飞行400ms再触发；拖拽约16ms补发移动且最多120次；同刻动作保持插入顺序；keyPress 展开为按下、按住等待、抬起；末尾零时长片段保证静止
+timeline.h[DW7T]: F:定义视觉时间轴、输入动作和逐帧采样公共结构 | R:code:src/timeline.cpp,code:src/script.h,code:src/main.cpp | A:对外提供动作序列、步骤区间、总时长、帧和波纹查询 | S:targetPoints 按脚本步骤零基索引提供预解析物理坐标；Action 时间单位为缩放后的毫秒；查询不执行输入
+win32.cpp[IU7M]: F:实现 DPI、屏幕窗口查询、异步点击、DIB 画布与透明分层窗口 | R:code:src/win32.h,code:src/render.cpp,code:src/key_overlay.cpp | A:转换 UTF-8，查找可见标题窗口，管理 GDI 资源并提交预乘透明像素 | S:窗口透明穿透、置顶且不激活；分层提交尺寸变化必须重建同尺寸源 DIB；DIB 负高度自上而下；标题匹配忽略大小写并返回首个可见项；输入仅投递异步消息
+win32.h[IU6T]: F:声明 Windows 平台窗口、屏幕、画布与输入辅助接口 | R:code:src/win32.cpp,code:src/main.cpp,code:src/render.h | A:提供不可复制的 Canvas 与 LayeredWindow 资源所有者，以及查询和字符转换函数 | S:LayeredWindow.present 接受预乘 BGRA 像素；屏幕坐标可因副屏而为负；DPI 感知应在窗口创建前设置

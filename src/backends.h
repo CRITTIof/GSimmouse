@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <memory>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -19,6 +20,14 @@ public:
 
     virtual const char* name() const = 0;
     virtual bool isCdp() const { return false; }
+    virtual void setKeyboardWindow(const std::string& title) { (void)title; }
+    virtual bool keyDown(const Key& key, int x, int y, std::string& error) = 0;
+    virtual bool keyUp(const Key& key, std::string& error) = 0;
+    virtual bool releasePendingMouse(std::string& error) { (void)error; return true; }
+    // 同一 GUI 线程/浏览器页面共享输入状态，供多轨仲裁使用。
+    virtual bool inputResource(int x, int y, bool keyboard,
+                               const std::optional<TargetSelector>& target,
+                               std::string& resource, std::string& error) = 0;
 
     virtual bool resolveTarget(const TargetSelector& target, PointI& point, std::string& detail) {
         (void)target;
@@ -58,6 +67,12 @@ public:
 class WmBackend : public Backend {
 public:
     const char* name() const override { return "wm"; }
+    void setKeyboardWindow(const std::string& title) override { keyboardWindow_ = title; }
+    bool keyDown(const Key& key, int x, int y, std::string& error) override;
+    bool keyUp(const Key& key, std::string& error) override;
+    bool releasePendingMouse(std::string& error) override;
+    bool inputResource(int x, int y, bool keyboard, const std::optional<TargetSelector>& target,
+                       std::string& resource, std::string& error) override;
 
     bool move(int x, int y, unsigned buttons, std::string& error) override;
     bool buttonDown(int x, int y, MouseButton button, bool multiClick,
@@ -71,6 +86,12 @@ private:
     bool post(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, std::string& error);
 
     std::set<HWND> excluded_;
+    struct KeyDestination { HWND hwnd; DWORD thread; DWORD process; bool system; };
+    std::map<std::string, KeyDestination> keyTargets_;
+    std::optional<KeyDestination> mouseTarget_;
+    unsigned mouseButtons_ = 0;
+    int mouseX_ = 0, mouseY_ = 0;
+    std::string keyboardWindow_;
 };
 
 /// uia 后端：元素定位/Invoke，坐标动作复用 wm。
@@ -80,6 +101,14 @@ public:
     ~UiaBackend() override;
 
     const char* name() const override { return "uia"; }
+    void setKeyboardWindow(const std::string& title) override { coordinates_.setKeyboardWindow(title); }
+    bool keyDown(const Key& key, int x, int y, std::string& error) override {
+        return coordinates_.keyDown(key, x, y, error);
+    }
+    bool keyUp(const Key& key, std::string& error) override { return coordinates_.keyUp(key, error); }
+    bool releasePendingMouse(std::string& error) override { return coordinates_.releasePendingMouse(error); }
+    bool inputResource(int x, int y, bool keyboard, const std::optional<TargetSelector>& target,
+                       std::string& resource, std::string& error) override;
 
     bool resolveTarget(const TargetSelector& target, PointI& point, std::string& detail) override;
     bool activateTarget(const TargetSelector& target, MouseButton button, bool multiClick,
@@ -105,6 +134,7 @@ public:
 private:
     bool findElement(const TargetSelector& target, void** element, std::string& error);
     bool elementCenter(void* element, PointI& point, std::string& error);
+    bool coordinateTargetVisible(void* element, const PointI& point, std::string& error);
 
     WmBackend coordinates_;
     void* automation_ = nullptr;  // IUIAutomation*
@@ -118,6 +148,11 @@ public:
 
     const char* name() const override { return "cdp"; }
     bool isCdp() const override { return true; }
+    bool keyDown(const Key& key, int x, int y, std::string& error) override;
+    bool keyUp(const Key& key, std::string& error) override;
+    bool releasePendingMouse(std::string& error) override;
+    bool inputResource(int x, int y, bool keyboard, const std::optional<TargetSelector>& target,
+                       std::string& resource, std::string& error) override;
 
     bool resolveTarget(const TargetSelector& target, PointI& point, std::string& detail) override;
     bool activateTarget(const TargetSelector& target, MouseButton button, bool multiClick,
@@ -140,7 +175,11 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::string pageUrl_;
+    std::string inputResource_;
+    std::optional<std::string> pendingMouseRelease_;
     bool connected_ = false;
+    std::vector<Key> pressedKeys_;
+    bool dispatchKey(const Key& key, bool down, std::string& error);
 };
 
 /// 创建后端；失败时 error 为中文原因。

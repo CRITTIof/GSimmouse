@@ -32,12 +32,20 @@ $include = "// 由 build.ps1 从 assets/Mouse01.svg 生成，勿手改。`r`nsta
 # 1b. 把 JSON Schema 也内嵌，校验不依赖外部文件。
 $schemaPath = Join-Path $root 'schema\script.schema.json'
 $schemaText = [IO.File]::ReadAllText($schemaPath, [Text.Encoding]::UTF8)
-$schemaEscaped = $schemaText.Replace('\', '\\').Replace('"', '\"').Replace("`r", '').Replace("`n", '\n')
-$schemaInclude = "// 由 build.ps1 从 schema/script.schema.json 生成，勿手改。`r`nstatic const char kScriptSchema[] = `"$schemaEscaped`";`r`n"
+$schemaLiterals = ($schemaText -split '\r?\n' | ForEach-Object {
+    '"' + $_.Replace('\', '\\').Replace('"', '\"') + '\n"'
+}) -join "`r`n"
+$schemaInclude = "// 由 build.ps1 从 schema/script.schema.json 生成，勿手改。`r`nstatic const char kScriptSchema[] =`r`n$schemaLiterals;`r`n"
 [IO.File]::WriteAllText(
     (Join-Path $build 'script_schema.inc'),
     $schemaInclude,
     (New-Object Text.UTF8Encoding($false)))
+
+# 1c. 字体内嵌为二进制；运行时无需安装字体或访问网络。
+$fontBytes = [IO.File]::ReadAllBytes((Join-Path $root 'assets/ReiconFont-Regular.ttf'))
+$fontInclude = '// 由 build.ps1 从 ReiconFont v1.8.1 生成，勿手改。' + "`nstatic const unsigned char kReiconFont[] = {" +
+    (($fontBytes | ForEach-Object { '0x{0:X2}' -f $_ }) -join ',') + '};'
+[IO.File]::WriteAllText((Join-Path $build 'reicon_font.inc'), $fontInclude, [Text.UTF8Encoding]::new($false))
 
 # 2. 定位 MSVC 环境。
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -57,7 +65,7 @@ if (-not (Test-Path $vcvars)) {
 
 # 3. 编译。
 $runtime = if ($DynamicCrt) { '/MD' } else { '/MT' }
-$sources = @('src\main.cpp', 'src\render.cpp', 'src\timeline.cpp', 'src\win32.cpp', 'src\script.cpp', 'src\schema.cpp', 'src\backends.cpp')
+$sources = @('src\main.cpp', 'src\render.cpp', 'src\timeline.cpp', 'src\win32.cpp', 'src\script.cpp', 'src\schema.cpp', 'src\backends.cpp', 'src\keyboard.cpp', 'src\key_overlay.cpp', 'src\multi_mouse.cpp')
 $flags = @(
     '/nologo', '/std:c++20', '/EHsc', '/utf-8', '/W4', '/O2', $runtime,
     '/DNDEBUG', '/DNOMINMAX', '/DUNICODE', '/D_UNICODE',
