@@ -95,6 +95,17 @@ try {
     if ($LASTEXITCODE) { throw 'CDP 多轨元素点击失败' }
     $clicks=Evaluate 'clicks'
     if ($clicks.Count -ne 4 -or $clicks[0].button -ne 0 -or $clicks[1].type -ne 'mouseup' -or $clicks[2].button -ne 2 -or $clicks[2].buttons -ne 2 -or $clicks[3].buttons -ne 0) { throw ('CDP 点击按钮状态错误：'+($clicks|ConvertTo-Json -Compress)) }
+    # 第二个蜂群任务必须从目标解析完成后计时；准备耗时不能压缩按住时长。
+    Evaluate "document.body.innerHTML='';globalThis.timedKeys=[];for(const type of ['keydown','keyup'])document.addEventListener(type,e=>timedKeys.push({type,at:performance.now()}));setTimeout(()=>{document.body.innerHTML='<button id=late>late</button>'},1400);true" | Out-Null
+    @{version=1;options=@{backend='cdp';cdpPort=$port;swarm=@{enabled=$true;concurrency=1;travelMs=80;seed=42}};tasks=@(
+        @{id='first';at=@(100,100);steps=@(@{action='wait';ms=80})},
+        @{id='late';at=@(100,100);steps=@(@{action='keyPress';key='D';holdMs=220},@{action='click';target=@{by='selector';value='#late'}})}
+    )} | ConvertTo-Json -Depth 12 | Set-Content $path -Encoding utf8
+    & $Exe run $path --no-render
+    if ($LASTEXITCODE) { throw 'CDP 蜂群延迟目标执行失败' }
+    $timed=Evaluate 'timedKeys'
+    if ($timed.Count -ne 2 -or $timed[1].at-$timed[0].at -lt 180) { throw '蜂群准备耗时压缩了新任务按键时长' }
+    Write-Host '通过：蜂群延迟目标不压缩新任务按住时长'
     Write-Host '通过：CDP 同页面多轨键盘互斥、元素点击及右键状态'
     Write-Host '通过：CDP 真实浏览器组合键、Shift 文本及取消释放'
 } finally {

@@ -252,7 +252,8 @@ SceneBounds Renderer::computeBounds(const Frame& frame, const std::vector<const 
 bool Renderer::render(HDC dc, const Frame& frame, double timeMs,
                       const std::vector<const Ripple*>& ripples, const ScreenMetrics& screen,
                       SceneBounds& bounds, std::string& error) {
-    updateTrail(frame, timeMs);
+    if (frame.trail) updateTrail(frame,timeMs);
+    else resetTrail();
     bounds = computeBounds(frame, ripples, timeMs, screen);
 
     if (dc != boundDc_) {
@@ -271,11 +272,11 @@ bool Renderer::render(HDC dc, const Frame& frame, double timeMs,
     target_->SetTransform(D2D1::Matrix3x2F::Translation(static_cast<float>(-bounds.x),
                                                         static_cast<float>(-bounds.y)));
 
-    const float opacity = clampOpacity(options_);
+    const float opacity = clampOpacity(options_)*static_cast<float>(std::clamp(frame.opacity,0.0,1.0));
     const float scale = static_cast<float>(cursorScale_);
 
     // 轨迹：越新的线段越粗越亮。
-    if (trail_.size() >= 2) {
+    if (frame.trail && trail_.size() >= 2) {
         for (std::size_t i = 1; i < trail_.size(); ++i) {
             const TrailSample& previous = trail_[i - 1];
             const TrailSample& current = trail_[i];
@@ -318,7 +319,9 @@ bool Renderer::render(HDC dc, const Frame& frame, double timeMs,
     // 光标：按下时缩小到 93%，拖拽时阴影更远。
     const bool pressed = frame.phase == Phase::Pressed || frame.phase == Phase::Dragging;
     const bool dragging = frame.phase == Phase::Dragging;
-    const float pressScale = pressed ? 0.93f : 1.0f;
+    const float pressScale = (pressed ? 0.93f : 1.0f)*static_cast<float>(frame.scale);
+    gradient_->SetOpacity(static_cast<float>(frame.opacity));
+    shadow_->SetOpacity(static_cast<float>(frame.opacity));
     // 画布已经整体平移了 (-bounds.x, -bounds.y)，光标变换要在此基础上叠加。
     const float canvasX = static_cast<float>(frame.x - bounds.x);
     const float canvasY = static_cast<float>(frame.y - bounds.y);

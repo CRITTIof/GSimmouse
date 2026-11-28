@@ -133,3 +133,17 @@ pwsh tests/auto-mouse-validation.ps1
 ```
 
 纯移动示例演示生成、初始鼠标复用和满组淘汰。完整规则和实现说明见 [自动鼠标组](docs/auto-mouse-design.md)。
+
+## 动画与蜂群
+
+`options.animations.enabled=true` 启用鼠标出入场渐变及零时间移动的双边缩放渐变，`fadeMs` 默认180、`teleportMs` 默认240毫秒。动画不推迟输入，按住按钮或键盘时不生成瞬移残影。
+
+蜂群以 `tasks` 替代 `steps` / `mice`，启用 `options.swarm.enabled`，每个任务包含唯一 `id`、工作点 `at` 与完整 `steps`。每只鼠标从随机屏幕边缘飞入，完成整个任务再飞出；任务内拖动固定同一鼠标与原接收窗口。并发上限默认12，飞行不发送输入，取消释放活动输入且不启动剩余任务。
+
+```powershell
+build\gsim-cpp.exe run samples\cursor-animation.json
+build\gsim-cpp.exe run samples\swarm-demo.json
+pwsh tests/swarm-validation.ps1
+```
+
+蜂群示例有80个任务、12路并行。配置、拖动冲突和取消规则详见 [动画与蜂群说明](docs/swarm-animation.md)。

@@ -1,6 +1,7 @@
 #include "backends.h"
 #include "multi_mouse.h"
 #include "timeline.h"
+#include "render.h"
 #include <stdexcept>
 #include <cstdio>
 #include <vector>
@@ -27,6 +28,80 @@ void testAutoMouseTravel() {
     require(timeline.build(script,1000,0,{},error),"build automatic timeline");
     require(timeline.frameAt(50).x==50,"automatic travel must start at spawn, not initial cursor");
 }
+void testCursorAnimations() {
+    Script script; script.options.animations.enabled=true;
+    script.options.animations.fadeMs=0; script.options.animations.teleportMs=200;
+    Step move; move.x=200; move.y=100; move.duration=0;
+    script.steps.push_back(move);
+    Step wait; wait.kind=Step::Kind::Wait; wait.ms=500; script.steps.push_back(wait);
+    Timeline timeline; std::string error;
+    require(timeline.build(script,0,0,{},error),"build teleport animation");
+    require(timeline.frameAt(100).opacity==0.5 && timeline.frameAt(100).scale<1,"zero move must grow and fade target without delaying input");
+    require(timeline.actions()[0].atMs==0 && timeline.actions()[0].x==200,"animation must not delay logical move");
+    const auto poses=timeline.visualPosesAt(100);
+    require(poses.size()==2 && poses[0].frame.x==200 && poses[1].frame.x==0,"teleport must display both endpoints");
+    require(poses[1].frame.opacity==0.5 && poses[1].frame.scale<1 && !poses[1].ripples,"source ghost shrinks and has no ripple");
+    script.options.animations.fadeMs=100;
+    script.steps.erase(script.steps.begin());
+    require(timeline.build(script,0,0,{},error),"build lifecycle fade");
+    require(timeline.cursorFrameAt(0,50).opacity==0.5 && timeline.cursorFrameAt(0,550).opacity==0.5,"fade in and fade out use independent visual time");
+    script.steps.clear();
+    Step down; down.kind=Step::Kind::Down; script.steps.push_back(down); script.steps.push_back(move);
+    Step up; up.kind=Step::Kind::Up; script.steps.push_back(up);
+    require(timeline.build(script,0,0,{},error),"build held teleport");
+    require(timeline.cursors()[0].teleports.empty(),"held mouse disables double endpoint animation");
+    script.steps.clear(); script.options.autoMouse.enabled=true;
+    script.options.autoMouse.spawn=PointI{0,0}; script.options.autoMouse.maxCount=2;
+    for(int x : {100,40,10,1}) { move.x=x;move.y=0;script.steps.push_back(move); }
+    require(timeline.build(script,1000,0,{},error),"build instantaneous replacement animations");
+    require(timeline.cursors().size()==5 && timeline.visualPosesAt(50).size()<=6,"rapid replacement keeps animation window capacity bounded");
+
+}
+void testAnimationPixels() {
+    SvgPath svg; std::string error;
+    require(parseSvgPath("M0 0 L0 24 L6 18 L12 24 L16 21 L10 15 L20 15 Z",svg,error),"parse test cursor");
+    Options options; options.scale=4; options.trail=false;
+    Renderer renderer; Canvas canvas;
+    require(renderer.initialize(svg,options,error) && canvas.create(renderer.canvasSize(),renderer.canvasSize(),error),"initialize animation renderer");
+    renderer.attachCanvas(canvas.dc(),canvas.bits());
+    const ScreenMetrics screen{0,0,1920,1080}; SceneBounds bounds;
+    auto alpha=[&](double opacity,double scale,const char* file) {
+        Frame frame; frame.x=500; frame.y=400; frame.opacity=opacity; frame.scale=scale; frame.trail=false;
+        require(renderer.render(canvas.dc(),frame,100,{},screen,bounds,error),"render animation pixels");
+        unsigned long long sum=0;
+        const auto* pixels=static_cast<const unsigned char*>(canvas.bits());
+        for(int i=0;i<renderer.canvasSize()*renderer.canvasSize();++i) sum+=pixels[i*4+3];
+        require(renderer.saveSnapshot(file,bounds,error),"save animation inspection frame");
+        return sum;
+    };
+    const auto full=alpha(1,1,"build/animation-full.bmp");
+    const auto fade=alpha(0.5,1,"build/animation-fade.bmp");
+    const auto reduced=alpha(0.5,0.5,"build/animation-small.bmp");
+    require(full>0 && fade>full*0.4 && fade<full*0.7,"fade must reduce rendered alpha despite overlapping shadow and fill");
+    require(reduced<fade*0.4 && reduced>fade*0.15,"shrink must reduce rendered cursor area");
+    require(alpha(0,1,"build/animation-hidden.bmp")==0,"fully faded canvas is transparent");
+}
+void testSwarmFlightTimeline() {
+    Script task; task.start=PointI{100,200};
+    Step drag; drag.kind=Step::Kind::Drag; drag.to=PointI{300,200}; drag.dragDuration=100; task.steps.push_back(drag);
+    Timeline timeline; std::string error;
+    require(timeline.buildSwarm(task,PointI{-64,500},PointI{1000,-64},200,{},error),"build swarm drag timeline");
+    require(timeline.durationMs()==500 && timeline.actions().front().atMs==200 && timeline.actions().back().atMs==300,"swarm flights must not send input and must surround whole drag");
+    require(timeline.cursorFrameAt(0,0).x==-64 && timeline.cursorFrameAt(0,500).x==1000,"swarm flight endpoints");
+    const ScreenMetrics screen{-500,-200,1600,1000};
+    bool edges[4]{};
+    for (std::size_t i=0;i<80;++i) {
+        const auto a=swarmFlight(screen,42,i), b=swarmFlight(screen,42,i);
+        require(a.entry.x==b.entry.x && a.entry.y==b.entry.y && a.exit.x==b.exit.x && a.exit.y==b.exit.y,"seed reproduces flights");
+        for (auto point : {a.entry,a.exit}) {
+            const bool left=point.x==screen.x-64, right=point.x==screen.x+screen.width+64;
+            const bool top=point.y==screen.y-64, bottom=point.y==screen.y+screen.height+64;
+            require(left || right || top || bottom,"random flight must use an outer screen edge");
+            if(left) edges[0]=true; if(right) edges[1]=true; if(top) edges[2]=true; if(bottom) edges[3]=true;
+        }
+    }
+    require(edges[0] && edges[1] && edges[2] && edges[3],"demo seed must exercise all four edges");
+}
 void testAutoMouseGroups() {
     Script script;
     script.options.autoMouse.enabled=true;
@@ -45,6 +120,13 @@ void testAutoMouseGroups() {
     require(paths[1].slot==paths[3].slot,"retirement reuses bounded visual resource");
     require(timeline.cursorFrameAt(0,350).x==1100 && timeline.cursorFrameAt(2,350).x==-100,"inactive cursors remain parked");
     require(timeline.cursorFrameAt(3,350).x==0.5,"replacement starts at spawn rather than evicted location");
+    script.options.animations.enabled=true;
+    script.options.animations.fadeMs=100;
+    require(timeline.build(script,1000,0,{},error),"build animated replacement");
+    const auto retired=timeline.visualPosesAt(350);
+    auto ghost=std::find_if(retired.begin(),retired.end(),[](const CursorPose& pose){return pose.cursor==1;});
+    require(ghost!=retired.end() && !ghost->ripples && ghost->frame.opacity==0.5,"retired cursor fades without input or ripples");
+    script.options.animations.enabled=false;
     script.options.autoMouse.replaceOldest=false;
     require(timeline.build(script,1000,0,{},error),"build stop adding timeline");
     require(timeline.cursors().size()==3 && timeline.stepSpans()[3].cursorId==1,"full stopAdding group uses nearest existing member");
@@ -251,6 +333,37 @@ void testRuntime(const std::string& exe, HWND a, HWND separateThread) {
     require(runScript(exe,visual,"",true)==0,"render multiple cursors");
     puts("PASS simultaneous cursor overlays");
 }
+void testSwarmRuntime(const std::string& exe, HWND a, HWND b, HWND separateThread) {
+    auto tasks=[&](int count, HWND second, int hold, int concurrency=2) {
+        std::string json="{\"version\":1,\"options\":{\"swarm\":{\"enabled\":true,\"concurrency\":"+std::to_string(concurrency)+",\"travelMs\":80,\"seed\":42}},\"tasks\":[";
+        for (int i=0;i<count;++i) {
+            if(i) json+=",";
+            json+="{\"id\":\"task"+std::to_string(i)+"\",\"at\":"+point(i%2?second:a)+",\"steps\":[{\"action\":\"down\"},{\"action\":\"wait\",\"ms\":"+std::to_string(hold)+"},{\"action\":\"up\"}]}";
+        }
+        return json+"]}";
+    };
+    clearEvents(); require(runScript(exe,tasks(8,b,80),"",true,2)==0,"swarm recycles two workers across eight tasks");
+    const auto sequential=messages();
+    require(sequential.size()==16,"every swarm task executes once");
+    for(std::size_t i=0;i<sequential.size();i+=2)
+        require(sequential[i]==WM_LBUTTONDOWN && sequential[i+1]==WM_LBUTTONUP,"same GUI resource serializes entire task gesture");
+    // Tasks containing only waits must generate no native move messages during their flights.
+    clearEvents();
+    const std::string idle="{\"version\":1,\"options\":{\"swarm\":{\"enabled\":true,\"travelMs\":80}},\"tasks\":[{\"id\":\"idle\",\"at\":"+point(a)+",\"steps\":[{\"action\":\"wait\",\"ms\":80}]}]}";
+    require(runScript(exe,idle)==0 && copyEvents().empty(),"swarm flight sends no native input");
+    clearEvents(); require(runScript(exe,tasks(2,separateThread,200))==0,"swarm separate resources run concurrently");
+    const auto parallel=messages();
+    require(parallel==std::vector<UINT>{WM_LBUTTONDOWN,WM_LBUTTONDOWN,WM_LBUTTONUP,WM_LBUTTONUP},"independent swarm gestures overlap");
+    clearEvents(); require(runScript(exe,tasks(5,b,1000,1),"--cancel-after 250")==130,"swarm cancel mid hold");
+    require(messages()==std::vector<UINT>{WM_LBUTTONDOWN,WM_LBUTTONUP},"cancel releases active gesture and never dispatches pending tasks");
+    for(const auto& event:copyEvents()) require(event.hwnd==a,"swarm cleanup targets original receiver");
+    RECT br{}; GetWindowRect(b,&br);
+    const std::string drag="{\"version\":1,\"options\":{\"animations\":{\"enabled\":true},\"swarm\":{\"enabled\":true,\"travelMs\":80}},\"tasks\":[{\"id\":\"drag\",\"at\":"+point(a)+",\"steps\":[{\"action\":\"drag\",\"to\":["+std::to_string(br.left+30)+","+std::to_string(br.top+50)+"],\"duration\":200}]}]}";
+    clearEvents(); require(runScript(exe,drag)==0,"swarm drag crosses receiver bounds");
+    require(messages()==std::vector<UINT>{WM_LBUTTONDOWN,WM_LBUTTONUP},"swarm drag is one complete gesture");
+    for(const auto& event:copyEvents()) require(event.hwnd==a,"swarm drag remains on original receiver");
+    puts("PASS swarm worker reuse, concurrency, flights, drag and cancellation");
+}
 void testUiaIdentity(HWND covering, HWND targetWindow) {
     UiaBackend uia; WmBackend wm; std::string error, expected, actual, occluder;
     TargetSelector target; target.by=TargetBy::Name; target.value="GSimmouse multi button"; target.window="GSimmouse multi thread";
@@ -291,11 +404,15 @@ int main(int argc, char** argv) {
         require(a && b && separateThread,"create windows"); pumpMessages();
         testArbiter(); puts("PASS FIFO arbiter");
         testAutoMouseTravel(); puts("PASS auto mouse spawn travel");
+        testAnimationPixels(); puts("PASS rendered animation alpha and scale");
+        testCursorAnimations(); puts("PASS cursor animation timing");
+        testSwarmFlightTimeline(); puts("PASS swarm flights and complete drag timeline");
         testAutoMouseGroups(); puts("PASS auto mouse selection, lifecycle, limits, ties and held inputs");
         testAutoMouseInheritance(); puts("PASS automatic config inheritance and independent groups");
         if (argc>1) {
             testCli(argv[1],a); puts("PASS multi CLI"); testRuntime(argv[1],a,separateThread);
             testCli(argv[1],a,true); puts("PASS rendered cursors exclude every overlay from input");
+            testSwarmRuntime(argv[1],a,b,separateThread);
             testAutoMouseCli(argv[1],a,b); puts("PASS auto mouse rendered routing and cancellation");
         }
         testPinnedDrag(a,b); puts("PASS pinned drag");

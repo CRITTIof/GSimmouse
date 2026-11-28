@@ -41,6 +41,9 @@ bool Timeline::build(const Script& script, double startX, double startY,
     const Options& options = script.options;
     const Easing defaultEasing = options.easing;
     const double speed = std::max(options.speed, 0.1);
+    animations_=options.animations;
+    animations_.fadeMs/=speed;
+    animations_.teleportMs/=speed;
     rippleLifeMs_ = kDefaultRippleMs / speed;
 
     std::set<MouseButton> pressed;
@@ -172,6 +175,9 @@ bool Timeline::build(const Script& script, double startX, double startY,
                 break;
             }
             case Step::Kind::Move:
+                if (animations_.enabled && animations_.teleportMs>0 && step.duration==0 &&
+                    pressed.empty() && pressedKeys.empty() && (x!=step.x || y!=step.y))
+                    cursors_[cursor].teleports.push_back({time,x,y});
                 addSegment(scaled(step.duration), step.x, step.y,
                            isHeld ? Phase::Dragging : Phase::Moving, held,
                            step.easing.value_or(defaultEasing));
@@ -345,6 +351,43 @@ bool Timeline::build(const Script& script, double startX, double startY,
     }
 
     durationMs_ = time;
+    finishVisualTiming();
+    return true;
+}
+
+void Timeline::finishVisualTiming() {
+    terminalFadeStartMs_=durationMs_;
+    if (animations_.enabled) for (const auto& path : cursors_) if (!std::isfinite(path.retiredMs)) {
+        terminalFadeStartMs_=std::max(terminalFadeStartMs_,path.bornMs+animations_.fadeMs);
+        for (const auto& effect : path.teleports)
+            terminalFadeStartMs_=std::max(terminalFadeStartMs_,effect.atMs+animations_.teleportMs);
+    }
+    visualEndMs_=terminalFadeStartMs_+(animations_.enabled ? animations_.fadeMs : 0);
+}
+
+bool Timeline::buildSwarm(const Script& task, PointI entry, PointI exit, double travelMs,
+                          const std::map<int,PointI>& targetPoints, std::string& error) {
+    if (!task.start || task.options.autoMouse.enabled) { error="蜂群任务必须有工作点且不能启用自动鼠标组"; return false; }
+    if (!build(task,task.start->x,task.start->y,targetPoints,error)) return false;
+    const double travel=travelMs/std::max(task.options.speed,0.1);
+    auto& path=cursors_[0];
+    for (auto& segment : path.segments) segment.startMs+=travel;
+    for (auto& action : actions_) action.atMs+=travel;
+    for (auto& span : stepSpans_) { span.startMs+=travel; span.endMs+=travel; }
+    for (auto& ripple : ripples_) ripple.atMs+=travel;
+    for (auto& ripple : path.ripples) ripple.atMs+=travel;
+    for (auto& effect : path.teleports) effect.atMs+=travel;
+    Segment inbound; inbound.durationMs=travel; inbound.fromX=entry.x; inbound.fromY=entry.y;
+    inbound.toX=task.start->x; inbound.toY=task.start->y; inbound.phase=Phase::Moving; inbound.easing=task.options.easing;
+    path.segments.insert(path.segments.begin(),inbound);
+    Segment outbound; outbound.startMs=travel+durationMs_; outbound.durationMs=travel;
+    outbound.fromX=path.endX; outbound.fromY=path.endY; outbound.toX=exit.x; outbound.toY=exit.y;
+    outbound.phase=Phase::Moving; outbound.easing=task.options.easing;
+    path.segments.push_back(outbound);
+    path.startX=startX_=entry.x; path.startY=startY_=entry.y;
+    path.endX=exit.x; path.endY=exit.y;
+    durationMs_+=2*travel;
+    finishVisualTiming();
     return true;
 }
 
@@ -363,6 +406,22 @@ Frame Timeline::cursorFrameAt(std::size_t cursor, double timeMs) const {
     Frame frame;
     frame.x = path.startX;
     frame.y = path.startY;
+    if (animations_.enabled) {
+        if (animations_.fadeMs>0) {
+            frame.opacity*=std::clamp((timeMs-path.bornMs)/animations_.fadeMs,0.0,1.0);
+            if (!std::isfinite(path.retiredMs))
+                frame.opacity*=std::clamp(1-(timeMs-terminalFadeStartMs_)/animations_.fadeMs,0.0,1.0);
+        }
+        for (auto it=path.teleports.rbegin();it!=path.teleports.rend();++it) if (timeMs>=it->atMs) {
+            if (timeMs<it->atMs+animations_.teleportMs) {
+                const double p=(timeMs-it->atMs)/animations_.teleportMs;
+                frame.opacity*=p;
+                frame.scale=0.25+0.75*(1-std::pow(1-p,3));
+                frame.trail=false;
+            }
+            break;
+        }
+    }
     if (segments_.empty() || timeMs < segments_.front().startMs) {
         return frame;
     }
@@ -399,6 +458,37 @@ Frame Timeline::cursorFrameAt(std::size_t cursor, double timeMs) const {
     frame.progress = progress;
     if (time>segment.startMs+segment.durationMs) frame.phase=Phase::Idle;
     return frame;
+}
+
+std::vector<CursorPose> Timeline::visualPosesAt(double time) const {
+    std::vector<CursorPose> poses;
+    if (time<0 || (animations_.enabled && time>visualEndMs_)) return poses;
+    std::set<std::size_t> retiringSlots;
+    // 同槽位仅保留最近一次卸载残影，零时间反复替换不会无限增加窗口。
+    for (std::size_t i=cursors_.size();i-- >0;) {
+        const auto& path=cursors_[i];
+        if (path.visibleAt(time)) {
+            poses.push_back({i*3,i,cursorFrameAt(i,time),true});
+            if (animations_.enabled) for (auto effect=path.teleports.rbegin();effect!=path.teleports.rend();++effect) if(time>=effect->atMs) {
+                if (time<effect->atMs+animations_.teleportMs) {
+                    const double p=(time-effect->atMs)/animations_.teleportMs;
+                    Frame ghost; ghost.x=effect->fromX; ghost.y=effect->fromY;
+                    ghost.opacity=1-p; ghost.scale=1-0.75*p*p; ghost.trail=false;
+                    poses.push_back({i*3+2,i,ghost,false});
+                }
+                break;
+            }
+        } else if (animations_.enabled && animations_.fadeMs>0 && time>=path.retiredMs &&
+                   time<path.retiredMs+animations_.fadeMs && retiringSlots.insert(path.slot).second) {
+            Frame ghost=cursorFrameAt(i,path.retiredMs);
+            ghost.opacity*=1-(time-path.retiredMs)/animations_.fadeMs;
+            ghost.trail=false;
+            poses.push_back({i*3+1,i,ghost,false});
+        }
+    }
+    // 稳定顺序使初始鼠标和主姿态优先获得窗口，复用时不会误接旧轨迹。
+    std::sort(poses.begin(),poses.end(),[](const CursorPose& a,const CursorPose& b){return a.identity<b.identity;});
+    return poses;
 }
 
 void Timeline::collectRipples(double timeMs, std::vector<const Ripple*>& out) const {

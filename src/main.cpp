@@ -619,28 +619,30 @@ int runCommand(const Args& args) {
         script.options.cdpPort = *args.cdpPort;
     }
 
-    for (auto& mouse : script.mice) {
+    auto overrideChildren=[&](std::vector<Script>& children) { for (auto& mouse : children) {
         if (args.backend) mouse.options.backend=script.options.backend;
         if (args.speed) mouse.options.speed=script.options.speed;
         if (args.noTrail) mouse.options.trail=false;
         if (args.scale) mouse.options.scale=script.options.scale;
         if (args.opacity) mouse.options.opacity=script.options.opacity;
         if (args.cdpPort) mouse.options.cdpPort=script.options.cdpPort;
-    }
+    }};
+    overrideChildren(script.mice);
+    overrideChildren(script.tasks);
     // 命令行覆盖同样必须符合后端/目标约束。
     bool invalid=false;
     for (const auto& issue : checkSemantics(script)) if (issue.error) {
         std::cerr << "错误 " << issue.path << "：" << issue.message << "\n"; invalid=true;
     }
     if (invalid) return kExitInvalidScript;
-    if (script.mice.empty() && script.options.autoMouse.enabled) {
+    if (script.mice.empty() && script.tasks.empty() && (script.options.autoMouse.enabled || script.options.animations.enabled)) {
         Script mouse=script;
         mouse.id="initial";
         script.mice.push_back(std::move(mouse));
     }
-    if (!script.mice.empty()) {
+    if (!script.mice.empty() || !script.tasks.empty()) {
         if (args.command=="validate") {
-            std::printf("脚本有效：%zu 只鼠标，预计 %.0fms（不含冲突等待）\n",script.mice.size(),estimateDurationMs(script));
+            std::printf("脚本有效：%zu %s，预计 %.0fms（不含冲突等待和动画收尾）\n",script.tasks.empty()?script.mice.size():script.tasks.size(),script.tasks.empty()?"只鼠标":"个蜂群任务",estimateDurationMs(script));
             return kExitSuccess;
         }
         MultiMouseRunOptions options;

@@ -23,5 +23,8 @@ struct MultiMouseRunOptions {
     std::string snapshot;
 };
 
+struct SwarmFlight { PointI entry, exit; };
+SwarmFlight swarmFlight(const ScreenMetrics& screen, unsigned seed, std::size_t task);
+
 int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
                   const std::atomic<bool>& cancelRequested, const std::string& svgPath);

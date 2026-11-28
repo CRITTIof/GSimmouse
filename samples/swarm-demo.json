@@ -1,0 +1,1863 @@
+{
+  "version": 1,
+  "name": "蜂群：80个任务，12路并行",
+  "description": "纯移动与停留；坐标适合1920×1080屏幕，可按实际桌面调整。",
+  "options": {
+    "userActivity": "ignore",
+    "trail": true,
+    "scale": 1.5,
+    "animations": {
+      "enabled": true,
+      "fadeMs": 180,
+      "teleportMs": 240
+    },
+    "swarm": {
+      "enabled": true,
+      "concurrency": 12,
+      "travelMs": 700,
+      "seed": 42
+    }
+  },
+  "tasks": [
+    {
+      "id": "bee-01",
+      "at": [
+        240,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 200,
+          "y": 260,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-02",
+      "at": [
+        350,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 350,
+          "y": 260,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-03",
+      "at": [
+        460,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 500,
+          "y": 260,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-04",
+      "at": [
+        570,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 530,
+          "y": 260,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-05",
+      "at": [
+        680,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 680,
+          "y": 260,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-06",
+      "at": [
+        790,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 830,
+          "y": 260,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-07",
+      "at": [
+        900,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 860,
+          "y": 260,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-08",
+      "at": [
+        1010,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 1010,
+          "y": 260,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-09",
+      "at": [
+        1120,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 1160,
+          "y": 260,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-10",
+      "at": [
+        1230,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 1190,
+          "y": 260,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-11",
+      "at": [
+        240,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 240,
+          "y": 410,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-12",
+      "at": [
+        350,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 390,
+          "y": 410,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-13",
+      "at": [
+        460,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 420,
+          "y": 410,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-14",
+      "at": [
+        570,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 570,
+          "y": 410,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-15",
+      "at": [
+        680,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 720,
+          "y": 410,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-16",
+      "at": [
+        790,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 750,
+          "y": 410,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-17",
+      "at": [
+        900,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 900,
+          "y": 410,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-18",
+      "at": [
+        1010,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 1050,
+          "y": 410,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-19",
+      "at": [
+        1120,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 1080,
+          "y": 410,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-20",
+      "at": [
+        1230,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 1230,
+          "y": 410,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-21",
+      "at": [
+        240,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 280,
+          "y": 560,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-22",
+      "at": [
+        350,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 310,
+          "y": 560,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-23",
+      "at": [
+        460,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 460,
+          "y": 560,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-24",
+      "at": [
+        570,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 610,
+          "y": 560,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-25",
+      "at": [
+        680,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 640,
+          "y": 560,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-26",
+      "at": [
+        790,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 790,
+          "y": 560,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-27",
+      "at": [
+        900,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 940,
+          "y": 560,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-28",
+      "at": [
+        1010,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 970,
+          "y": 560,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-29",
+      "at": [
+        1120,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 1120,
+          "y": 560,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-30",
+      "at": [
+        1230,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 1270,
+          "y": 560,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-31",
+      "at": [
+        240,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 200,
+          "y": 710,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-32",
+      "at": [
+        350,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 350,
+          "y": 710,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-33",
+      "at": [
+        460,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 500,
+          "y": 710,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-34",
+      "at": [
+        570,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 530,
+          "y": 710,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-35",
+      "at": [
+        680,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 680,
+          "y": 710,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-36",
+      "at": [
+        790,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 830,
+          "y": 710,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-37",
+      "at": [
+        900,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 860,
+          "y": 710,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-38",
+      "at": [
+        1010,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 1010,
+          "y": 710,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-39",
+      "at": [
+        1120,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 1160,
+          "y": 710,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-40",
+      "at": [
+        1230,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 1190,
+          "y": 710,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-41",
+      "at": [
+        240,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 240,
+          "y": 260,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-42",
+      "at": [
+        350,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 390,
+          "y": 260,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-43",
+      "at": [
+        460,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 420,
+          "y": 260,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-44",
+      "at": [
+        570,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 570,
+          "y": 260,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-45",
+      "at": [
+        680,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 720,
+          "y": 260,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-46",
+      "at": [
+        790,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 750,
+          "y": 260,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-47",
+      "at": [
+        900,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 900,
+          "y": 260,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-48",
+      "at": [
+        1010,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 1050,
+          "y": 260,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-49",
+      "at": [
+        1120,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 1080,
+          "y": 260,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-50",
+      "at": [
+        1230,
+        200
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 1230,
+          "y": 260,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-51",
+      "at": [
+        240,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 280,
+          "y": 410,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-52",
+      "at": [
+        350,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 310,
+          "y": 410,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-53",
+      "at": [
+        460,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 460,
+          "y": 410,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-54",
+      "at": [
+        570,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 610,
+          "y": 410,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-55",
+      "at": [
+        680,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 640,
+          "y": 410,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-56",
+      "at": [
+        790,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 790,
+          "y": 410,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-57",
+      "at": [
+        900,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 940,
+          "y": 410,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-58",
+      "at": [
+        1010,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 970,
+          "y": 410,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-59",
+      "at": [
+        1120,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 1120,
+          "y": 410,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-60",
+      "at": [
+        1230,
+        350
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 1270,
+          "y": 410,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-61",
+      "at": [
+        240,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 200,
+          "y": 560,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-62",
+      "at": [
+        350,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 350,
+          "y": 560,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-63",
+      "at": [
+        460,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 500,
+          "y": 560,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-64",
+      "at": [
+        570,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 530,
+          "y": 560,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-65",
+      "at": [
+        680,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 680,
+          "y": 560,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-66",
+      "at": [
+        790,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 830,
+          "y": 560,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-67",
+      "at": [
+        900,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 860,
+          "y": 560,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-68",
+      "at": [
+        1010,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 1010,
+          "y": 560,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-69",
+      "at": [
+        1120,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 1160,
+          "y": 560,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-70",
+      "at": [
+        1230,
+        500
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 1190,
+          "y": 560,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-71",
+      "at": [
+        240,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 240,
+          "y": 710,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-72",
+      "at": [
+        350,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 390,
+          "y": 710,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-73",
+      "at": [
+        460,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 420,
+          "y": 710,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-74",
+      "at": [
+        570,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 570,
+          "y": 710,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-75",
+      "at": [
+        680,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 720,
+          "y": 710,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-76",
+      "at": [
+        790,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 100
+        },
+        {
+          "action": "move",
+          "x": 750,
+          "y": 710,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-77",
+      "at": [
+        900,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 145
+        },
+        {
+          "action": "move",
+          "x": 900,
+          "y": 710,
+          "duration": 500
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-78",
+      "at": [
+        1010,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 190
+        },
+        {
+          "action": "move",
+          "x": 1050,
+          "y": 710,
+          "duration": 600
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-79",
+      "at": [
+        1120,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 235
+        },
+        {
+          "action": "move",
+          "x": 1080,
+          "y": 710,
+          "duration": 700
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    },
+    {
+      "id": "bee-80",
+      "at": [
+        1230,
+        650
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 280
+        },
+        {
+          "action": "move",
+          "x": 1230,
+          "y": 710,
+          "duration": 800
+        },
+        {
+          "action": "wait",
+          "ms": 180
+        }
+      ]
+    }
+  ]
+}

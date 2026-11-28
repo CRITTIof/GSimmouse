@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "name": "出入场与瞬移双边动画",
+  "options": {
+    "userActivity": "ignore",
+    "scale": 2,
+    "animations": {
+      "enabled": true,
+      "fadeMs": 400,
+      "teleportMs": 800
+    }
+  },
+  "mice": [
+    {
+      "id": "animated",
+      "start": [
+        400,
+        450
+      ],
+      "steps": [
+        {
+          "action": "wait",
+          "ms": 700
+        },
+        {
+          "action": "move",
+          "x": 1000,
+          "y": 450,
+          "duration": 0
+        },
+        {
+          "action": "wait",
+          "ms": 1400
+        },
+        {
+          "action": "move",
+          "x": 650,
+          "y": 650,
+          "duration": 0
+        },
+        {
+          "action": "wait",
+          "ms": 1000
+        }
+      ]
+    }
+  ]
+}

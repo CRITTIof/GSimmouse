@@ -75,8 +75,23 @@ struct AutoMouseOptions {
     bool replaceOldest = true;
 };
 
+struct AnimationOptions {
+    bool enabled = false;
+    double fadeMs = 180;
+    double teleportMs = 240;
+};
+
+struct SwarmOptions {
+    bool enabled = false;
+    int concurrency = 12;
+    double travelMs = 600;
+    std::optional<unsigned> seed;
+};
+
 struct Options {
     AutoMouseOptions autoMouse;
+    AnimationOptions animations;
+    SwarmOptions swarm;
     double speed = 1.0;
     BackendKind backend = BackendKind::Auto;
     Easing easing;
@@ -139,6 +154,7 @@ struct Script {
     std::vector<Step> steps;
     // 多轨脚本的子项均为单轨，options 已与根选项合并。
     std::vector<Script> mice;
+    std::vector<Script> tasks; // 每项 start 为任务工作点 at，输入配对不能跨任务。
     std::string id;
     std::optional<PointI> start;
 };

@@ -9,7 +9,25 @@
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <thread>
+
+SwarmFlight swarmFlight(const ScreenMetrics& screen, unsigned seed, std::size_t task) {
+    std::seed_seq sequence{seed,static_cast<unsigned>(task)};
+    std::mt19937 random(sequence);
+    auto point=[&]() {
+        const int side=std::uniform_int_distribution<int>(0,3)(random);
+        const int x=std::uniform_int_distribution<int>(screen.x,screen.x+std::max(1,screen.width)-1)(random);
+        const int y=std::uniform_int_distribution<int>(screen.y,screen.y+std::max(1,screen.height)-1)(random);
+        switch(side) {
+            case 0: return PointI{screen.x-64,y};
+            case 1: return PointI{screen.x+screen.width+64,y};
+            case 2: return PointI{x,screen.y-64};
+            default: return PointI{x,screen.y+screen.height+64};
+        }
+    };
+    return {point(),point()};
+}
 
 bool InputArbiter::acquire(std::size_t mouse, const std::string& resource) {
     // 命中目标改变时撤销旧请求，防止幽灵队首阻塞原资源。
@@ -39,8 +57,9 @@ using Clock=std::chrono::steady_clock;
 struct CursorVisual {
     Canvas canvas;
     Renderer renderer;
-    LayeredWindow overlay;
+    std::unique_ptr<LayeredWindow> overlay=std::make_unique<LayeredWindow>();
     std::optional<std::size_t> identity;
+    std::optional<CursorPose> pose;
 };
 
 struct Track {
@@ -50,6 +69,8 @@ struct Track {
     std::vector<std::unique_ptr<CursorVisual>> visuals;
     std::size_t next=0;
     double time=0;
+    double launchMs=0;
+    bool finished=false;
     bool waiting=false;
     double waitStart=0;
     std::string resource;
@@ -105,25 +126,53 @@ bool dispatch(Track& track, const Action& a, std::string& error) {
 
 bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
           SceneBounds& bounds, std::string& error) {
-    const auto& paths=track.timeline.cursors();
-    for (std::size_t slot=0;slot<track.visuals.size();++slot) {
-        auto& visual=*track.visuals[slot];
-        std::optional<std::size_t> identity;
-        for (std::size_t i=0;i<paths.size();++i)
-            if (paths[i].slot==slot && paths[i].visibleAt(time)) { identity=i; break; }
-        if (!identity) {
-            if (present) ShowWindow(visual.overlay.hwnd(),SW_HIDE);
+    const auto poses=track.timeline.visualPosesAt(time);
+    if (poses.size()>track.visuals.size()) { error="鼠标动画窗口容量不足"; return false; }
+    std::vector<bool> assigned(poses.size(),false);
+    std::vector<std::optional<std::size_t>> mapping(track.visuals.size());
+    // 先保留同身份窗口，再给新姿态分配空闲窗口，防止渐变期间反复清空轨迹。
+    for (std::size_t v=0;v<track.visuals.size();++v)
+        for (std::size_t p=0;p<poses.size();++p) if (track.visuals[v]->identity==poses[p].identity) { mapping[v]=p; assigned[p]=true; break; }
+    for (std::size_t v=0;v<track.visuals.size();++v) if (!mapping[v])
+        for (std::size_t p=0;p<poses.size();++p) if (!assigned[p]) { mapping[v]=p; assigned[p]=true; break; }
+    for (std::size_t v=0;v<track.visuals.size();++v) {
+        auto& visual=*track.visuals[v];
+        if (!mapping[v]) {
+            if (present) ShowWindow(visual.overlay->hwnd(),SW_HIDE);
             visual.identity.reset();
+            visual.pose.reset();
             continue;
         }
-        if (visual.identity!=identity) visual.renderer.resetTrail();
-        visual.identity=identity;
+        const auto& pose=poses[*mapping[v]];
+        if (visual.identity!=pose.identity) visual.renderer.resetTrail();
+        visual.identity=pose.identity;
+        visual.pose=pose;
         std::vector<const Ripple*> ripples;
-        track.timeline.collectCursorRipples(*identity,time,ripples);
-        if (!visual.renderer.render(visual.canvas.dc(),track.timeline.cursorFrameAt(*identity,time),time,ripples,screen,bounds,error)) return false;
-        if (present && !visual.overlay.present(bounds.x,bounds.y,visual.renderer.canvasSize(),visual.renderer.canvasSize(),visual.canvas.bits())) {
+        if (pose.ripples) track.timeline.collectCursorRipples(pose.cursor,time,ripples);
+        if (!visual.renderer.render(visual.canvas.dc(),pose.frame,time,ripples,screen,bounds,error)) return false;
+        if (present && !visual.overlay->present(bounds.x,bounds.y,visual.renderer.canvasSize(),visual.renderer.canvasSize(),visual.canvas.bits())) {
             error="提交鼠标覆盖层失败（错误码 "+std::to_string(GetLastError())+"）"; return false;
         }
+    }
+    return true;
+}
+
+bool initializeVisuals(Track& track, const SvgPath& svg, const MultiMouseRunOptions& options,
+                       std::string& error, std::vector<std::unique_ptr<CursorVisual>>* reusable=nullptr) {
+    std::size_t count=1;
+    for (const auto& path : track.timeline.cursors()) count=std::max(count,path.slot+1);
+    if (track.script->options.animations.enabled) count*=3;
+    if (reusable) count=std::max(count,reusable->size());
+    for (std::size_t slot=0;slot<count;++slot) {
+        auto visual=std::make_unique<CursorVisual>();
+        if (!visual->renderer.initialize(svg,track.script->options,error) ||
+            !visual->canvas.create(visual->renderer.canvasSize(),visual->renderer.canvasSize(),error)) return false;
+        visual->renderer.attachCanvas(visual->canvas.dc(),visual->canvas.bits());
+        if (reusable && slot<reusable->size()) visual->overlay=std::move((*reusable)[slot]->overlay);
+        if (options.render && options.snapshot.empty() && !visual->overlay->hwnd() &&
+            !visual->overlay->create(visual->renderer.canvasSize(),visual->renderer.canvasSize(),utf8ToWide("GSimmouse 鼠标 "+track.script->id+" 槽 "+std::to_string(slot)),error)) return false;
+        if (visual->overlay->hwnd()) ShowWindow(visual->overlay->hwnd(),SW_HIDE);
+        track.visuals.push_back(std::move(visual));
     }
     return true;
 }
@@ -136,15 +185,16 @@ bool snapshot(std::vector<std::unique_ptr<Track>>& tracks, const ScreenMetrics& 
     for (std::size_t i=3;i<pixels.size();i+=4) pixels[i]=255;
     for (auto& track : tracks) {
         SceneBounds bounds;
-        const double at=std::min(duration*0.5,track->timeline.durationMs());
+        const double at=duration*0.5-track->launchMs;
+        if (at<0 || track->visuals.empty()) continue;
         for (double t=0;t<at;t+=1000.0/60.0) if (!draw(*track,t,screen,false,bounds,error)) return false;
         if (!draw(*track,at,screen,false,bounds,error)) return false;
         for (auto& visual : track->visuals) {
             if (!visual->identity) continue;
             // 每个窗口有独立场景边界；重新提交同刻画面取得其位置。
             std::vector<const Ripple*> ripples;
-            track->timeline.collectCursorRipples(*visual->identity,at,ripples);
-            if (!visual->renderer.render(visual->canvas.dc(),track->timeline.cursorFrameAt(*visual->identity,at),at,ripples,screen,bounds,error)) return false;
+            if (visual->pose->ripples) track->timeline.collectCursorRipples(visual->pose->cursor,at,ripples);
+            if (!visual->renderer.render(visual->canvas.dc(),visual->pose->frame,at,ripples,screen,bounds,error)) return false;
             const int size=visual->renderer.canvasSize();
             const auto* source=static_cast<const unsigned char*>(visual->canvas.bits());
             for (int y=0;y<size;++y) for (int x=0;x<size;++x) {
@@ -178,7 +228,14 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
     std::vector<std::unique_ptr<Track>> tracks;
     double duration=0;
     bool showKeys=false;
-    for (const auto& mouse : script.mice) {
+    const bool swarm=!script.tasks.empty();
+    const auto& jobs=swarm ? script.tasks : script.mice;
+    const unsigned seed=script.options.swarm.seed.value_or(std::random_device{}());
+    if (swarm) std::printf("== 蜂群随机种子：%u，并行上限 %d\n",seed,script.options.swarm.concurrency);
+    std::size_t pending=0;
+    int prepareResult=0;
+    auto prepare=[&](std::size_t index, std::vector<std::unique_ptr<CursorVisual>>* reusable=nullptr) -> std::unique_ptr<Track> {
+        const auto& mouse=jobs[index];
         auto track=std::make_unique<Track>();
         track->script=&mouse;
         const bool hasTargets=std::any_of(mouse.steps.begin(),mouse.steps.end(),[](const Step& step){return step.target.has_value();});
@@ -186,21 +243,23 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
         // 快照的元素位置仍需解析，但绝不注入。
         if (needBackend || hasTargets) {
             track->backend=createBackend(chooseBackend(mouse),mouse.options,error);
-            if (!track->backend) { std::fprintf(stderr,"错误：鼠标 %s：%s\n",mouse.id.c_str(),error.c_str()); return 4; }
+            if (!track->backend) { std::fprintf(stderr,"错误：鼠标 %s：%s\n",mouse.id.c_str(),error.c_str()); prepareResult=4; return nullptr; }
             track->backend->setKeyboardWindow(mouse.options.keyboardWindow);
         }
         std::map<int,PointI> targetPoints;
         for (std::size_t i=0;i<mouse.steps.size();++i) if (mouse.steps[i].target) {
             PointI point;
             if (!track->backend->resolveTarget(*mouse.steps[i].target,point,error)) {
-                std::fprintf(stderr,"错误：鼠标 %s 步骤 %zu：%s\n",mouse.id.c_str(),i+1,error.c_str()); return 3;
+                std::fprintf(stderr,"错误：鼠标 %s 步骤 %zu：%s\n",mouse.id.c_str(),i+1,error.c_str()); prepareResult=3; return nullptr;
             }
             targetPoints[static_cast<int>(i)]=point;
         }
         const PointI start=mouse.start.value_or(PointI{screen.x+screen.width/2,screen.y+screen.height/2});
         track->x=start.x; track->y=start.y;
-        if (!track->timeline.build(mouse,start.x,start.y,targetPoints,error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 2; }
-        duration=std::max(duration,track->timeline.durationMs());
+        const auto flight=swarmFlight(screen,seed,index);
+        const bool built=swarm ? track->timeline.buildSwarm(mouse,flight.entry,flight.exit,script.options.swarm.travelMs,targetPoints,error)
+                               : track->timeline.build(mouse,start.x,start.y,targetPoints,error);
+        if (!built) { std::fprintf(stderr,"错误：%s\n",error.c_str()); prepareResult=2; return nullptr; }
         std::printf("== 鼠标 %s：%zu 步，%.0fms，后端 %s\n",mouse.id.c_str(),mouse.steps.size(),track->timeline.durationMs(),backendName(chooseBackend(mouse)));
         for (const auto& span : track->timeline.stepSpans()) std::printf("  [%6.0fms] %s\n",span.startMs,span.description.c_str());
         if (mouse.options.autoMouse.enabled) {
@@ -212,38 +271,51 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
             for (const auto& span : track->timeline.stepSpans())
                 std::printf("  步骤 %d 执行鼠标：%s#%zu\n",span.index+1,mouse.id.c_str(),span.cursorId);
         }
-        showKeys=showKeys || (mouse.options.showKeys && std::any_of(track->timeline.actions().begin(),track->timeline.actions().end(),[](const Action& a){return a.kind==ActionKind::KeyDown;}));
-        if (!options.dryRun && (options.render || !options.snapshot.empty())) {
-            std::size_t count=1;
-            for (const auto& path : track->timeline.cursors()) count=std::max(count,path.slot+1);
-            for (std::size_t slot=0;slot<count;++slot) {
-                auto visual=std::make_unique<CursorVisual>();
-                if (!visual->renderer.initialize(svg,mouse.options,error) ||
-                    !visual->canvas.create(visual->renderer.canvasSize(),visual->renderer.canvasSize(),error)) {
-                    std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4;
-                }
-                visual->renderer.attachCanvas(visual->canvas.dc(),visual->canvas.bits());
-                if (options.render && options.snapshot.empty() && !visual->overlay.create(visual->renderer.canvasSize(),visual->renderer.canvasSize(),utf8ToWide("GSimmouse 鼠标 "+mouse.id+" 槽 "+std::to_string(slot)),error)) {
-                    std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4;
-                }
-                if (visual->overlay.hwnd()) ShowWindow(visual->overlay.hwnd(),SW_HIDE);
-                track->visuals.push_back(std::move(visual));
-            }
+        if (!options.dryRun && options.snapshot.empty() && options.render &&
+            !initializeVisuals(*track,svg,options,error,reusable)) {
+            std::fprintf(stderr,"错误：%s\n",error.c_str()); prepareResult=4; return nullptr;
         }
+        return track;
+    };
+    for (const auto& job : jobs) showKeys=showKeys || (job.options.showKeys && std::any_of(job.steps.begin(),job.steps.end(),[](const Step& s){
+        return s.kind==Step::Kind::KeyDown || s.kind==Step::Kind::KeyPress;
+    }));
+    const bool planning=options.dryRun || !options.snapshot.empty();
+    const std::size_t workers=swarm ? std::min(jobs.size(),static_cast<std::size_t>(script.options.swarm.concurrency)) : jobs.size();
+    std::vector<double> lanes(workers,0);
+    const std::size_t initialCount=planning ? jobs.size() : workers;
+    for (;pending<initialCount;++pending) {
+        auto track=prepare(pending);
+        if (!track) return prepareResult;
+        if (swarm && planning) {
+            auto lane=std::min_element(lanes.begin(),lanes.end());
+            track->launchMs=*lane;
+            *lane+=track->timeline.visualDurationMs();
+        }
+        duration=std::max(duration,track->launchMs+track->timeline.visualDurationMs());
         tracks.push_back(std::move(track));
     }
     if (options.dryRun) { std::puts("演练完成：多轨计划未产生输入，实际冲突在运行时仲裁。"); return 0; }
     if (!options.snapshot.empty()) {
+        for (auto& track : tracks) {
+            const double at=duration*0.5-track->launchMs;
+            if (swarm && (at<0 || at>=track->timeline.visualDurationMs())) continue;
+            if (!initializeVisuals(*track,svg,options,error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
+        }
         if (!snapshot(tracks,screen,options.snapshot,duration,error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
         std::printf("== 多鼠标快照已写入：%s\n",options.snapshot.c_str()); return 0;
     }
     KeyOverlay keyOverlay;
     showKeys=showKeys && options.render;
     if (showKeys && !keyOverlay.initialize(error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
-    for (auto& track : tracks) {
-        for (const auto& other : tracks) for (const auto& visual : other->visuals) track->backend->excludeWindow(visual->overlay.hwnd());
-        track->backend->excludeWindow(keyOverlay.hwnd());
-    }
+    auto excludeOverlays=[&]() {
+        for (auto& track : tracks) if (track->backend) {
+            for (const auto& other : tracks) for (const auto& visual : other->visuals)
+                if (visual->overlay && visual->overlay->hwnd()) track->backend->excludeWindow(visual->overlay->hwnd());
+            track->backend->excludeWindow(keyOverlay.hwnd());
+        }
+    };
+    excludeOverlays();
     auto updateKeys=[&]() {
         if (!showKeys) return true;
         std::vector<Key> keys;
@@ -271,7 +343,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
             pumpMessages(); std::this_thread::sleep_for(std::chrono::milliseconds(8)); continue;
         }
         activeTime+=delta;
-        for (auto& track : tracks) if (!track->waiting) track->time+=delta;
+        for (auto& track : tracks) if (!track->finished && !track->waiting) track->time+=delta;
         // 一帧内按逻辑到期时间排序；同刻按 mice 顺序。等待中的轨本帧最多尝试一次。
         std::vector<bool> blocked(tracks.size(),false);
         while (true) {
@@ -279,7 +351,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
             double earliest=1e100;
             for (std::size_t i=0;i<tracks.size();++i) {
                 const auto& track=*tracks[i];
-                if (blocked[i] || track.next>=track.timeline.actions().size()) continue;
+                if (track.finished || blocked[i] || track.next>=track.timeline.actions().size()) continue;
                 const auto& action=track.timeline.actions()[track.next];
                 if (action.atMs>track.time) continue;
                 const double due=activeTime-(track.time-action.atMs);
@@ -324,14 +396,36 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
         }
         if (result) break;
         bool done=true;
-        for (auto& track : tracks) {
-            done=done && track->next==track->timeline.actions().size() && track->time>=track->timeline.durationMs()+250;
+        bool prepared=false;
+        for (std::size_t i=0;i<tracks.size();++i) {
+            auto& track=tracks[i];
+            if (track->finished) continue;
+            const double end=track->timeline.visualDurationMs()+(swarm ? 0 : 250);
+            const bool complete=track->next==track->timeline.actions().size() && track->held.empty() && track->time>=end;
+            if (complete && swarm) {
+                arbiter.release(i);
+                if (pending<jobs.size()) {
+                    auto next=prepare(pending++,&track->visuals);
+                    prepared=true;
+                    if (!next) { result=prepareResult; break; }
+                    track=std::move(next);
+                    excludeOverlays();
+                    done=false;
+                } else {
+                    track->finished=true;
+                    for (auto& visual : track->visuals) if (visual->overlay) ShowWindow(visual->overlay->hwnd(),SW_HIDE);
+                }
+                continue;
+            }
+            done=done && complete;
             if (options.render) {
                 SceneBounds bounds;
-                if (!draw(*track,std::min(track->time,track->timeline.durationMs()),screen,true,bounds,error)) { result=3; break; }
+                if (!draw(*track,track->time,screen,true,bounds,error)) { result=3; break; }
             }
         }
         if (result || done) break;
+        // 同步解析目标和创建资源的时间不属于任务执行；保持全部按住动作的实际时长。
+        if (prepared) previous=Clock::now();
         pumpMessages();
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
     }
@@ -339,6 +433,6 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
     for (auto it=tracks.rbegin();it!=tracks.rend();++it) if (!(*it)->release() && result==0) result=3;
     if (showKeys) keyOverlay.update({},error);
     if (result==130) std::puts("已取消，已尝试释放各鼠标持有的输入。");
-    else if (!result) std::printf("== 完成：%zu 只鼠标\n",tracks.size());
+    else if (!result) std::printf("== 完成：%zu 只鼠标\n",jobs.size());
     return result;
 }

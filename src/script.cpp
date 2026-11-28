@@ -136,7 +136,7 @@ gjson::Value mergeOptions(gjson::Value base, const gjson::Value& overrides) {
         auto found = std::find_if(base.members.begin(), base.members.end(),
             [&](const auto& item) { return item.first == name; });
         if (found == base.members.end()) base.members.emplace_back(name, value);
-        else if (name == "cursor" || name == "autoMouse") found->second = mergeOptions(found->second, value);
+        else if (name == "cursor" || name == "autoMouse" || name == "animations") found->second = mergeOptions(found->second, value);
         else found->second = value;
     }
     return base;
@@ -246,6 +246,17 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
 
     if (const gjson::Value* options = document.find("options")) {
         Options& out = script.options;
+        if (const auto* animation=options->find("animations")) {
+            out.animations.enabled=booleanOr(*animation,"enabled",false);
+            out.animations.fadeMs=numberOr(*animation,"fadeMs",180);
+            out.animations.teleportMs=numberOr(*animation,"teleportMs",240);
+        }
+        if (const auto* swarm=options->find("swarm")) {
+            out.swarm.enabled=booleanOr(*swarm,"enabled",false);
+            out.swarm.concurrency=static_cast<int>(numberOr(*swarm,"concurrency",12));
+            out.swarm.travelMs=numberOr(*swarm,"travelMs",600);
+            if (const auto* seed=swarm->find("seed")) out.swarm.seed=static_cast<unsigned>(seed->number);
+        }
         if (const auto* automatic = options->find("autoMouse")) {
             out.autoMouse.enabled = booleanOr(*automatic,"enabled",false);
             if (const auto* point = automatic->find("spawn"))
@@ -300,8 +311,11 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         }
     }
 
-    if (const auto* mice = document.find("mice")) {
-        for (const auto& node : mice->items) {
+    const auto* tasks=document.find("tasks");
+    const auto* nodes=tasks ? tasks : document.find("mice");
+    if (nodes) {
+        auto& children=tasks ? script.tasks : script.mice;
+        for (const auto& node : nodes->items) {
             gjson::Value child;
             child.kind = gjson::Value::Kind::Object;
             gjson::Value options;
@@ -312,18 +326,21 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             child.members.emplace_back("steps", *node.find("steps"));
             Script track;
             if (!parseScript(child, track, error)) return false;
+            track.options.swarm.enabled=false; // 根调度设置不构成任务内的第二层蜂群。
             track.id = stringOr(node, "id", "");
             track.name = track.id;
             if (const auto* start = node.find("start")) track.start = PointI{
                 static_cast<int>(start->items[0].number), static_cast<int>(start->items[1].number)};
+            if (const auto* at=node.find("at")) track.start=PointI{
+                static_cast<int>(at->items[0].number),static_cast<int>(at->items[1].number)};
             // 默认按轨分色；显式给出 primary 时尊重用户设置。
             const auto* appearance = options.find("cursor");
             if (!appearance || !appearance->find("primary")) {
                 static const char* colors[] = {"#4FD6FF", "#FFB454", "#C099FF", "#69E6A6", "#FF7999", "#FFF176"};
-                parseColor(colors[script.mice.size() % 6], track.options.cursor.primary);
+                parseColor(colors[children.size() % 6], track.options.cursor.primary);
                 track.options.cursor.secondary = track.options.cursor.primary;
             }
-            script.mice.push_back(std::move(track));
+            children.push_back(std::move(track));
         }
         return true;
     }
@@ -446,6 +463,14 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
 }
 
 double estimateDurationMs(const Script& script) {
+    if (!script.tasks.empty()) {
+        std::vector<double> lanes(static_cast<std::size_t>(std::max(1,script.options.swarm.concurrency)),0);
+        for (const auto& task : script.tasks) {
+            auto earliest=std::min_element(lanes.begin(),lanes.end());
+            *earliest+=estimateDurationMs(task)+2*script.options.swarm.travelMs/std::max(task.options.speed,0.1);
+        }
+        return *std::max_element(lanes.begin(),lanes.end());
+    }
     if (!script.mice.empty()) {
         double maximum = 0.0;
         for (const auto& mouse : script.mice) maximum = std::max(maximum, estimateDurationMs(mouse));
@@ -490,13 +515,22 @@ BackendKind chooseBackend(const Script& script) {
 std::vector<SchemaIssue> checkSemantics(const Script& script) {
     // 出现点可由根继承；合并后再检查，允许子轨单独关闭功能。
     std::vector<SchemaIssue> issues;
+    const bool swarm=!script.tasks.empty();
+    if (script.options.swarm.enabled!=swarm)
+        issues.push_back({true,"$.options.swarm.enabled","蜂群模式必须启用 swarm.enabled 并使用 tasks"});
+    if (swarm && script.options.autoMouse.enabled)
+        issues.push_back({true,"$.options.autoMouse","蜂群模式与自动鼠标组不能同时启用"});
 
-    if (!script.mice.empty()) {
+    if (!script.mice.empty() || swarm) {
+        const auto& children=swarm ? script.tasks : script.mice;
+        const std::string collection=swarm ? "$.tasks" : "$.mice";
         std::map<std::string, std::size_t> ids;
         std::size_t totalSteps = 0;
-        for (std::size_t i = 0; i < script.mice.size(); ++i) {
-            const auto& mouse = script.mice[i];
-            const std::string path = "$.mice[" + std::to_string(i) + "]";
+        for (std::size_t i = 0; i < children.size(); ++i) {
+            const auto& mouse = children[i];
+            const std::string path = collection+"[" + std::to_string(i) + "]";
+            if (swarm && mouse.options.autoMouse.enabled)
+                issues.push_back({true,path+".options.autoMouse","蜂群任务不能启用自动鼠标组"});
             if (!ids.emplace(mouse.id, i).second) issues.push_back({true, path + ".id", "鼠标 id 重复：" + mouse.id});
             for (auto issue : checkSemantics(mouse)) {
                 issue.path = path + issue.path.substr(1);
@@ -504,7 +538,9 @@ std::vector<SchemaIssue> checkSemantics(const Script& script) {
             }
             totalSteps += mouse.steps.size();
         }
-        if (totalSteps > 10000) issues.push_back({true, "$.mice", "多轨总步骤数超过 10000"});
+        if (totalSteps > 10000) issues.push_back({true, collection, "总步骤数超过 10000"});
+        if (swarm && estimateDurationMs(script)>600000)
+            issues.push_back({true,"$.tasks","蜂群名义排程超过10分钟上限"});
         return issues;
     }
 

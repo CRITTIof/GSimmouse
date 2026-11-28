@@ -5,7 +5,7 @@
   "description": "声明式虚拟鼠标与键盘脚本。坐标为虚拟屏幕物理像素，原点为主显示器左上角。",
   "type": "object",
   "required": ["version"],
-  "oneOf": [{"required": ["steps"]}, {"required": ["mice"]}],
+  "oneOf": [{"required": ["steps"]}, {"required": ["mice"]}, {"required": ["tasks"]}],
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
@@ -13,6 +13,11 @@
     "name": { "type": "string", "maxLength": 120, "description": "脚本名，用于日志标题" },
     "description": { "type": "string", "maxLength": 2000, "description": "可选说明" },
     "options": { "$ref": "#/$defs/options" },
+    "tasks": {
+      "type": "array", "minItems": 1, "maxItems": 1000,
+      "items": { "$ref": "#/$defs/task" },
+      "description": "蜂群任务，每个任务由独立鼠标完整执行；与 steps/mice 互斥"
+    },
     "mice": {
       "type": "array", "minItems": 1, "maxItems": 16,
       "description": "并行鼠标轨道，与根 steps 二选一",
@@ -27,6 +32,16 @@
     }
   },
   "$defs": {
+    "task": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "at", "steps"],
+      "properties": {
+        "id": { "$ref": "#/$defs/mouse/properties/id" },
+        "at": { "$ref": "#/$defs/point" },
+        "options": { "$ref": "#/$defs/mouse/properties/options" },
+        "steps": { "$ref": "#/$defs/mouse/properties/steps" }
+      }
+    },
     "mouse": {
       "type": "object",
       "required": [
@@ -89,6 +104,9 @@
             },
             "autoMouse": {
               "$ref": "#/$defs/autoMouse"
+            },
+            "animations": {
+              "$ref": "#/$defs/animations"
             }
           }
         },
@@ -162,6 +180,23 @@
       "minItems": 2,
       "maxItems": 2
     },
+    "animations": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "fadeMs": { "type": "number", "minimum": 0, "maximum": 2000, "default": 180 },
+        "teleportMs": { "type": "number", "minimum": 0, "maximum": 2000, "default": 240 }
+      }
+    },
+    "swarm": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "concurrency": { "type": "integer", "minimum": 1, "maximum": 32, "default": 12 },
+        "travelMs": { "type": "number", "minimum": 1, "maximum": 10000, "default": 600 },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+      }
+    },
     "autoMouse": {
       "type": "object",
       "additionalProperties": false,
@@ -177,6 +212,8 @@
       "additionalProperties": false,
       "properties": {
         "autoMouse": { "$ref": "#/$defs/autoMouse" },
+        "animations": { "$ref": "#/$defs/animations" },
+        "swarm": { "$ref": "#/$defs/swarm" },
         "speed": {
           "type": "number",
           "minimum": 0.1,

@@ -67,7 +67,12 @@ struct Frame {
     Phase phase = Phase::Idle;
     MouseButton button = MouseButton::Left;
     double progress = 0.0;
+    double opacity = 1.0;
+    double scale = 1.0;
+    bool trail = true;
 };
+
+struct TeleportEffect { double atMs=0, fromX=0, fromY=0; };
 
 // 每次生成具有独立身份和生命周期；已淘汰路径仅保留用于演练与快照。
 struct CursorPath {
@@ -78,15 +83,26 @@ struct CursorPath {
     double endX = 0, endY = 0;
     std::vector<Segment> segments;
     std::vector<Ripple> ripples;
+    std::vector<TeleportEffect> teleports;
     bool visibleAt(double time) const { return time >= bornMs && time < retiredMs; }
+};
+
+struct CursorPose {
+    std::size_t identity=0;
+    std::size_t cursor=0;
+    Frame frame;
+    bool ripples=true;
 };
 
 class Timeline {
 public:
     bool build(const Script& script, double startX, double startY,
                const std::map<int, PointI>& targetPoints, std::string& error);
+    bool buildSwarm(const Script& task, PointI entry, PointI exit, double travelMs,
+                    const std::map<int, PointI>& targetPoints, std::string& error);
 
     double durationMs() const { return durationMs_; }
+    double visualDurationMs() const { return visualEndMs_; }
     double startX() const { return startX_; }
     double startY() const { return startY_; }
     double rippleLifeMs() const { return rippleLifeMs_; }
@@ -96,6 +112,7 @@ public:
     void collectRipples(double timeMs, std::vector<const Ripple*>& out) const;
     void collectCursorRipples(std::size_t cursor, double timeMs, std::vector<const Ripple*>& out) const;
     const std::vector<CursorPath>& cursors() const { return cursors_; }
+    std::vector<CursorPose> visualPosesAt(double timeMs) const;
 
     const std::vector<Action>& actions() const { return actions_; }
     const std::vector<StepSpan>& stepSpans() const { return stepSpans_; }
@@ -105,6 +122,9 @@ private:
     double startX_ = 0.0;
     double startY_ = 0.0;
     double durationMs_ = 0.0;
+    AnimationOptions animations_;
+    double terminalFadeStartMs_=0, visualEndMs_=0;
+    void finishVisualTiming();
     double rippleLifeMs_ = 320.0;
     std::vector<CursorPath> cursors_;
     std::vector<Action> actions_;
