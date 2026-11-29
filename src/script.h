@@ -187,6 +187,23 @@ struct Script {
     std::optional<PointI> start;
 };
 
+enum class DefaultsResult { Success, Invalid, Environment };
+
+/// EXE 内嵌的原始默认配置。
+const std::string& embeddedDefaultsJson();
+
+/// 合并内嵌配置和当前用户覆盖配置，输出格式化 JSON。
+DefaultsResult effectiveDefaultsJson(std::string& json, std::string& error);
+
+/// 当前用户覆盖文件路径（位于 LocalAppData）。
+DefaultsResult defaultsOverridePath(std::string& path, std::string& error);
+
+/// 校验并导入用户覆盖配置。
+DefaultsResult importDefaultsOverride(const std::string& sourcePath, std::string& error);
+
+/// 删除用户覆盖配置，恢复 EXE 内嵌默认值。
+DefaultsResult resetDefaultsOverride(std::string& error);
+
 /// 从已通过 Schema 校验的 JSON 构造强类型脚本。
 bool parseScript(const gjson::Value& document, Script& script, std::string& error);
 

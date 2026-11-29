@@ -1,14 +1,18 @@
 #include "script.h"
 #include "colors.h"
+#include "defaults_json.inc"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iterator>
 #include <map>
 #include <random>
+#include <sstream>
 
 namespace {
 
@@ -140,13 +144,278 @@ gjson::Value mergeOptions(gjson::Value base, const gjson::Value& overrides) {
         auto found = std::find_if(base.members.begin(), base.members.end(),
             [&](const auto& item) { return item.first == name; });
         if (found == base.members.end()) base.members.emplace_back(name, value);
-        else if (name == "cursor" || name == "autoMouse" || name == "animations" || name == "automationNotice" || name == "keyOverlay") found->second = mergeOptions(found->second, value);
+        else if (name == "cursor" || name == "autoMouse" || name == "animations" || name == "automationNotice" || name == "keyOverlay" || name == "swarm") found->second = mergeOptions(found->second, value);
         else found->second = value;
     }
     return base;
 }
 
+bool readTextFile(const std::string& path, std::string& text, std::string& error) {
+    std::ifstream input(std::filesystem::path(utf8ToWide(path)), std::ios::binary);
+    if (!input) {
+        error = "无法读取默认配置：" + path;
+        return false;
+    }
+    text.assign((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    return true;
+}
+
+bool parseDefaultsDocument(const std::string& text, gjson::Value& document,
+                           std::string& error) {
+    if (!gjson::Parser(text).parse(document, error)) {
+        return false;
+    }
+    if (document.kind != gjson::Value::Kind::Object) {
+        error = "默认配置根值必须是对象";
+        return false;
+    }
+    int optionsCount = 0;
+    for (const auto& [name, value] : document.members) {
+        if (name != "options") {
+            error = "默认配置只允许包含 options";
+            return false;
+        }
+        ++optionsCount;
+        if (value.kind != gjson::Value::Kind::Object) {
+            error = "默认配置 options 必须是对象";
+            return false;
+        }
+    }
+    if (optionsCount != 1) {
+        error = "默认配置必须包含唯一的 options";
+        return false;
+    }
+
+    gjson::Value script;
+    script.kind = gjson::Value::Kind::Object;
+    gjson::Value version;
+    version.kind = gjson::Value::Kind::Number;
+    version.number = 1;
+    script.members.emplace_back("version", std::move(version));
+    script.members.emplace_back("options", *document.find("options"));
+    gjson::Value steps;
+    steps.kind = gjson::Value::Kind::Array;
+    gjson::Value wait;
+    wait.kind = gjson::Value::Kind::Object;
+    gjson::Value action;
+    action.kind = gjson::Value::Kind::String;
+    action.text = "wait";
+    wait.members.emplace_back("action", std::move(action));
+    steps.items.push_back(std::move(wait));
+    script.members.emplace_back("steps", std::move(steps));
+
+    std::vector<SchemaIssue> issues;
+    validateWithSchema(script, issues);
+    for (const SchemaIssue& issue : issues) {
+        if (issue.error) {
+            error = issue.path + "：" + issue.message;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool localDefaultsPath(std::string& path) {
+    wchar_t buffer[32768];
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer,
+                                                  static_cast<DWORD>(std::size(buffer)));
+    if (length == 0 || length >= std::size(buffer)) {
+        return false;
+    }
+    std::filesystem::path result(buffer);
+    result /= L"GSimmouse";
+    result /= L"defaults.json";
+    path = wideToUtf8(result.wstring());
+    return true;
+}
+
+bool loadConfiguredDefaults(gjson::Value& document, std::string& error) {
+    gjson::Value embedded;
+    if (!parseDefaultsDocument(kEmbeddedDefaultsJson, embedded, error)) {
+        error = "内嵌默认配置无效：" + error;
+        return false;
+    }
+    document = embedded;
+
+    std::string overridePath;
+    if (!localDefaultsPath(overridePath)) {
+        return true;
+    }
+    std::error_code filesystemError;
+    const bool exists = std::filesystem::exists(utf8ToWide(overridePath), filesystemError);
+    if (filesystemError) {
+        error = "无法检查用户默认配置：" + filesystemError.message();
+        return false;
+    }
+    if (!exists) return true;
+    std::string text;
+    if (!readTextFile(overridePath, text, error)) {
+        return false;
+    }
+    gjson::Value overrides;
+    if (!parseDefaultsDocument(text, overrides, error)) {
+        error = "用户默认配置无效（" + overridePath + "）：" + error;
+        return false;
+    }
+    document.members.front().second =
+        mergeOptions(document.members.front().second, *overrides.find("options"));
+    return true;
+}
+
+void appendJsonString(const std::string& value, std::ostringstream& output) {
+    output << '"';
+    for (const unsigned char byte : value) {
+        switch (byte) {
+            case '"': output << "\\\""; break;
+            case '\\': output << "\\\\"; break;
+            case '\b': output << "\\b"; break;
+            case '\f': output << "\\f"; break;
+            case '\n': output << "\\n"; break;
+            case '\r': output << "\\r"; break;
+            case '\t': output << "\\t"; break;
+            default:
+                if (byte < 0x20) {
+                    output << "\\u" << std::hex << std::setw(4) << std::setfill('0')
+                           << static_cast<int>(byte) << std::dec << std::setfill(' ');
+                } else {
+                    output << static_cast<char>(byte);
+                }
+        }
+    }
+    output << '"';
+}
+
+void appendIndent(std::ostringstream& output, int depth) {
+    output << std::string(static_cast<std::size_t>(depth * 2), ' ');
+}
+
+void appendJson(const gjson::Value& value, std::ostringstream& output, int depth) {
+    switch (value.kind) {
+        case gjson::Value::Kind::Null:
+            output << "null";
+            break;
+        case gjson::Value::Kind::Boolean:
+            output << (value.boolean ? "true" : "false");
+            break;
+        case gjson::Value::Kind::Number:
+            output << std::setprecision(15) << value.number;
+            break;
+        case gjson::Value::Kind::String:
+            appendJsonString(value.text, output);
+            break;
+        case gjson::Value::Kind::Array:
+            output << '[';
+            for (std::size_t i = 0; i < value.items.size(); ++i) {
+                if (i != 0) output << ", ";
+                appendJson(value.items[i], output, depth);
+            }
+            output << ']';
+            break;
+        case gjson::Value::Kind::Object:
+            output << "{";
+            if (!value.members.empty()) output << '\n';
+            for (std::size_t i = 0; i < value.members.size(); ++i) {
+                appendIndent(output, depth + 1);
+                appendJsonString(value.members[i].first, output);
+                output << ": ";
+                appendJson(value.members[i].second, output, depth + 1);
+                output << (i + 1 == value.members.size() ? "\n" : ",\n");
+            }
+            if (!value.members.empty()) appendIndent(output, depth);
+            output << '}';
+            break;
+    }
+}
+
 }  // namespace
+
+const std::string& embeddedDefaultsJson() {
+    static const std::string value(kEmbeddedDefaultsJson);
+    return value;
+}
+
+DefaultsResult effectiveDefaultsJson(std::string& json, std::string& error) {
+    gjson::Value document;
+    if (!loadConfiguredDefaults(document, error)) {
+        return DefaultsResult::Invalid;
+    }
+    std::ostringstream output;
+    appendJson(document, output, 0);
+    output << '\n';
+    json = output.str();
+    return DefaultsResult::Success;
+}
+
+DefaultsResult defaultsOverridePath(std::string& path, std::string& error) {
+    if (!localDefaultsPath(path)) {
+        error = "无法确定 LOCALAPPDATA，不能定位用户默认配置";
+        return DefaultsResult::Environment;
+    }
+    return DefaultsResult::Success;
+}
+
+DefaultsResult importDefaultsOverride(const std::string& sourcePath, std::string& error) {
+    std::string text;
+    if (!readTextFile(sourcePath, text, error)) {
+        return DefaultsResult::Environment;
+    }
+    gjson::Value document;
+    if (!parseDefaultsDocument(text, document, error)) {
+        return DefaultsResult::Invalid;
+    }
+
+    std::string destination;
+    if (defaultsOverridePath(destination, error) != DefaultsResult::Success) {
+        return DefaultsResult::Environment;
+    }
+    std::error_code filesystemError;
+    const std::filesystem::path destinationPath(utf8ToWide(destination));
+    std::filesystem::create_directories(destinationPath.parent_path(), filesystemError);
+    if (filesystemError) {
+        error = "无法创建用户配置目录：" + filesystemError.message();
+        return DefaultsResult::Environment;
+    }
+
+    const std::filesystem::path temporary = destinationPath.wstring() + L".tmp";
+    {
+        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+        if (!output) {
+            error = "无法写入用户默认配置临时文件";
+            return DefaultsResult::Environment;
+        }
+        output.write(text.data(), static_cast<std::streamsize>(text.size()));
+        output.flush();
+        if (!output) {
+            error = "写入用户默认配置失败";
+            return DefaultsResult::Environment;
+        }
+    }
+    if (!MoveFileExW(temporary.c_str(), destinationPath.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        error = "替换用户默认配置失败，Windows 错误码 " +
+                std::to_string(GetLastError());
+        DeleteFileW(temporary.c_str());
+        return DefaultsResult::Environment;
+    }
+    return DefaultsResult::Success;
+}
+
+DefaultsResult resetDefaultsOverride(std::string& error) {
+    std::string path;
+    if (defaultsOverridePath(path, error) != DefaultsResult::Success) {
+        return DefaultsResult::Environment;
+    }
+    const std::wstring widePath = utf8ToWide(path);
+    if (DeleteFileW(widePath.c_str())) {
+        return DefaultsResult::Success;
+    }
+    const DWORD code = GetLastError();
+    if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) {
+        return DefaultsResult::Success;
+    }
+    error = "删除用户默认配置失败，Windows 错误码 " + std::to_string(code);
+    return DefaultsResult::Environment;
+}
 
 double Easing::evaluate(double t) const {
     t = std::clamp(t, 0.0, 1.0);
@@ -250,14 +519,12 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
 
     gjson::Value configuredOptions;
     configuredOptions.kind = gjson::Value::Kind::Object;
-    std::ifstream defaultsFile("config/defaults.json", std::ios::binary);
-    if (defaultsFile) {
-        std::string defaultsText((std::istreambuf_iterator<char>(defaultsFile)), {});
-        gjson::Value defaultsDocument;
-        std::string defaultsError;
-        if (gjson::Parser(defaultsText).parse(defaultsDocument, defaultsError)) {
-            if (const auto* defaults = defaultsDocument.find("options")) configuredOptions = *defaults;
-        }
+    gjson::Value defaultsDocument;
+    if (!loadConfiguredDefaults(defaultsDocument, error)) {
+        return false;
+    }
+    if (const auto* defaults = defaultsDocument.find("options")) {
+        configuredOptions = *defaults;
     }
     if (const gjson::Value* explicitOptions = document.find("options")) {
         configuredOptions = mergeOptions(configuredOptions, *explicitOptions);

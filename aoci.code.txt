@@ -4,11 +4,11 @@
 .gitattributes[FV4T]: F:统一文本检出换行为LF以保持AOCI原始字节基线跨平台一致 | R:- | A:* text=auto eol=lf | S:-
 .gitignore[FV4T]: F:排除构建产物、测试输出、编辑器状态和机器绑定的Codex配置 | R:code:build.ps1 | A:build/,tests/*.exe,.codex/config.toml | S:-
 AGENTS.md[SC7S]: F:规定Windows C++项目修改、验证及AOCI认知使用与维护流程 | R:code:build.ps1,code:schema/script.schema.json | A:项目约定,AOCI仓库认知 | S:压缩恢复必须新建完整Overview交付并只认证一次；机器Guide决定批次及安全停点，不能用历史摘要替代当前收据
-CMakeLists.txt[OV4T]: F:定义CMake构建目标并纳入颜色生成模块 | R:code:src/colors.cpp,code:src/script.cpp | A:gsimmouse-core,构建源文件 | S:-
-README.md[SU6S]: F:说明构建运行、键盘显示、多鼠标仲裁、自动组、蜂群动画、外观和默认配置入口 | R:code:build.ps1,code:src/main.cpp,code:src/render.cpp,code:schema/script.schema.json,code:config/defaults.json | A:构建,键盘模拟,多鼠标,颜色外观,动画,默认配置 | S:窗口消息不改变全局键态；省略colorSeed时自动配色不可复现；physical后端始终拒绝真实输入
-VERSION[OV4T]: F:提供项目版本号供构建和发布流程读取 | R:code:build.ps1,code:release.ps1 | A:版本读取 | S:-
-build.ps1[OV7T]: F:生成SVG、Schema和字体资源并通过MSVC构建含多鼠标调度的独立Windows程序 | R:code:schema/script.schema.json,code:src/main.cpp,code:src/colors.cpp | A:pwsh build.ps1,-DynamicCrt | S:Schema按行生成相邻字符串规避MSVC单字面量限制；默认静态CRT，生成资源位于build
-release.ps1[OV4T]: F:打包构建产物和依赖接口文件形成发布目录 | R:code:build.ps1,code:include/gsimmouse/version.h | A:发布打包 | S:-
+CMakeLists.txt[OV4T]: F:定义Windows C++20核心库、命令行程序与安装目标并检查预生成内嵌资源 | R:code:build.ps1,code:src/script.cpp | A:gsimmouse-core,gsim-cpp,GSIM_BUILD_DIR,install | S:需先运行build.ps1生成资源；MSVC统一启用UTF-8
+README.md[SU6S]: F:介绍构建、键盘显示、多鼠标蜂群、动画外观及单文件默认配置命令 | R:code:build.ps1,code:src/main.cpp,code:docs/usage.md,code:config/defaults.json | A:构建,键盘模拟,多鼠标,动画外观,默认配置,集成文档 | S:窗口消息不改变全局键态；省略colorSeed时自动配色不可复现；physical后端拒绝真实输入；配置构建时嵌入
+VERSION[OV4T]: F:提供当前0.1.1版本号供发布脚本读取 | R:code:release.ps1,code:include/gsimmouse/version.h | A:版本读取 | S:-
+build.ps1[OV7S]: F:生成光标、Schema、默认配置、字体及许可资源并使用MSVC构建Windows命令行程序 | R:code:config/defaults.json,code:schema/script.schema.json,code:src/main.cpp,code:assets/ReiconFont-LICENSE.txt | A:pwsh build.ps1,-DynamicCrt,build/*.inc | S:默认静态CRT；Schema按行生成相邻字面量规避MSVC限制；资源仅生成于build，运行无需旁置文件
+release.ps1[OV4T]: F:构建并生成仅含可执行文件的发布目录 | R:code:build.ps1,code:VERSION | A:pwsh release.ps1,-Output,-DynamicCrt | S:会递归删除已有输出目录后重建
 
 ===/<repository>/assets/===
 Colors.cpp[KS4T]: F:提供示例用黄金比例、HLS和位反转颜色序列算法 | R:code:src/colors.cpp | A:color_hex,bitrev24,hls_to_rgb | S:序号从1开始生成颜色；算法输出为确定性十六进制颜色
@@ -17,11 +17,11 @@ ReiconFont-MAPPING.md[SU5M]: F:说明ReiconFont v1.8.1的物理键、ASCII别名
 
 ===/<repository>/docs/===
 auto-mouse-design.md[SW5T]: F:规定自动鼠标组的距离选择、上限策略、事务固定、生命周期及验证方式 | R:code:src/timeline.cpp,code:src/multi_mouse.cpp,code:samples/auto-mouse.json | A:配置,选择与冲突,实现与检查 | S:只在显式move选择执行者；带目标动作及drag内部定位不触发选择，生成日志表示名义计划
-integration-prerequisite.md[SN6T]: F:说明上层项目以CLI和JSON协议集成鼠标键盘前置的生命周期、后端、部署及重试边界 | R:code:docs/usage.md,code:src/main.cpp,code:schema/script.schema.json | A:子进程集成,后端选择,目标定位,取消与退出码,部署检查 | S:输入结果不明确时不能盲目重试；推荐先validate再run并保留UTF-8诊断输出
+integration-prerequisite.md[SN6T]: F:说明宿主通过CLI和JSON集成鼠标键盘前置的进程生命周期、目标定位与单文件部署 | R:code:docs/usage.md,code:src/main.cpp,code:schema/script.schema.json | A:子进程集成,后端选择,取消退出码,部署检查,用户默认值 | S:输入结果不明确时不能盲目重试；用户配置覆盖影响同一用户运行的所有副本，宿主需显式配置以固定行为
 keyboard-implementation.md[SU4T]: F:记录已确认键盘模拟、半透明键帽窗口设计及实施验证顺序 | R:code:src/keyboard.h,code:src/backends.h | A:已确认设计,实施顺序,约束 | S:后端不使用SendInput，不改变前台窗口；普通窗口消息无法保证依赖全局状态的快捷键生效
 multi-mouse-design.md[SW5T]: F:记录多鼠标冲突规则、脚本结构、生命周期清理与渲染性能约束 | R:code:src/multi_mouse.cpp,code:src/backends.cpp,code:src/render.cpp | A:冲突规则,脚本,实施边界,验证记录,渲染性能 | S:同一GUI线程或CDP页面不能并行接受独立拖拽；动作派发前需提交对应画面
 swarm-animation.md[SU5T]: F:说明动画参数、蜂群任务生命周期、拖动冲突及取消规则和展示命令 | R:code:samples/swarm-demo.json,code:samples/cursor-animation.json,code:src/multi_mouse.cpp | A:动画,蜂群任务,拖动与取消,展示与验证 | S:关闭渐变仍保留蜂群飞行；进出场和资源等待占并发名额，飞行不发送输入
-usage.md[SU7M]: F:完整列出脚本根结构、全部options、动作字段、继承规则、多鼠标蜂群和命令行使用方式 | R:code:schema/script.schema.json,code:src/script.cpp,code:src/main.cpp,code:config/defaults.json | A:配置总表,外观与提示,动作协议,多鼠标与蜂群,命令行,退出码 | S:轨道options只允许Schema列出的局部覆盖；stopOnError当前为保留字段，false不改变遇错停止行为
+usage.md[SU7M]: F:完整列出脚本结构、配置与动作字段、继承规则、多鼠标蜂群和默认配置管理命令 | R:code:schema/script.schema.json,code:src/script.cpp,code:src/main.cpp,code:config/defaults.json | A:配置总表,外观提示,动作协议,多鼠标蜂群,命令行,默认覆盖 | S:轨道只允许Schema列出的局部覆盖；stopOnError为保留字段；导入替换整份用户覆盖，未填写项使用内嵌值
 
 ===/<repository>/samples/===
 auto-mouse.json[FU4T]: F:以纯移动演示自动鼠标生成、初始鼠标复用及满组淘汰 | R:code:src/timeline.cpp,code:schema/script.schema.json | A:options.autoMouse,mice.start,overflow=replaceOldest | S:组上限三只包含初始鼠标；示例不点击，需按实际屏幕调整坐标
@@ -64,15 +64,15 @@ key_overlay.cpp[IU6T]: F:按配置字号和背景透明度渲染当前模拟按�
 key_overlay.h[IU5T]: F:声明可配置字号和背景透明度的按键显示窗口生命周期及更新接口 | R:code:src/key_overlay.cpp,code:src/keyboard.h,code:src/win32.h | A:KeyOverlay::initialize,update,hwnd | S:窗口句柄供后端排除命中；字体和窗口资源由对象析构释放
 keyboard.cpp[DH7S]: F:统一解析物理键名并映射 Windows、CDP 和键帽参数 | R:code:src/keyboard.h,code:src/backends.cpp,code:src/key_overlay.cpp | A:规范化别名，计算扫描码、修饰位、键位置及带 Shift 的键值和文本 | S:映射使用固定美式键位，不查询系统布局；Ctrl、Alt 或 Meta 存在时不生成文本；Enter 文本为回车；左右修饰键保留不同 code
 keyboard.h[DH6T]: F:声明跨后端共享的物理按键数据和解析接口 | R:code:src/keyboard.cpp,code:src/script.h | A:Key 同时携带 code、文本、虚拟键、扫描码、字形、扩展标记和键位置 | S:modifier 使用 CDP 位值 Alt=1、Ctrl=2、Meta=4、Shift=8；按键身份用 code
-main.cpp[EU9L]: F:组织CLI校验覆盖、默认配置命令、单轨执行及多鼠标自动组和蜂群入口分派 | R:code:src/script.cpp,code:src/schema.cpp,code:src/timeline.cpp,code:src/backends.cpp,code:src/render.cpp,code:src/key_overlay.cpp,code:src/multi_mouse.cpp | A:validate,run,backends,defaults,execute,runCommand | S:退出码0/2/3/4/130；命令行覆盖子轨后重新校验；根steps开自动组或动画会包装initial轨；DPI设置先于窗口创建；退出时逆序释放按键
+main.cpp[EU9L]: F:组织宽字符CLI入口、脚本校验执行、用户默认配置管理与内嵌许可展示 | R:code:src/script.cpp,code:src/schema.cpp,code:src/timeline.cpp,code:src/backends.cpp,code:src/render.cpp,code:src/key_overlay.cpp,code:src/multi_mouse.cpp | A:validate,run,backends,defaults,licenses,wmain | S:退出码0/2/3/4/130；命令行覆盖子轨后重校验；根steps开自动组或动画会包装initial轨；DPI先于窗口创建；参数统一转UTF-8
 multi_mouse.cpp[AW8L]: F:调度多鼠标和蜂群任务，仲裁输入资源并复用提示层、覆盖窗口与绘制缓冲 | R:code:src/multi_mouse.h,code:src/backends.h,code:src/colors.cpp,code:src/timeline.h,code:src/render.h,code:src/key_overlay.h | A:swarmFlight,InputArbiter,runMultiMouse,draw,initializeVisuals | S:同资源FIFO且持键不能跨资源；蜂群飞行不发送输入；动作派发前强制提交画面；目标准备暂停逻辑时钟；快照不注入；自动颜色仅在未显式主色时生效
 multi_mouse.h[AW7T]: F:声明运行内输入仲裁器、多鼠标执行入口及可复现蜂群飞行端点 | R:code:src/multi_mouse.cpp,code:src/script.h | A:InputArbiter,MultiMouseRunOptions,SwarmFlight,swarmFlight,runMultiMouse | S:资源按字符串区分，持有者可越过队列完成事务；执行入口读共享取消标记
 render.cpp[DU7L]: F:以Direct2D绘制含转向姿态的光标、轨迹和波纹，计算场景边界并导出BMP帧 | R:code:src/render.h,code:src/svg.h,code:src/timeline.h | A:initialize,render,updateTrail,computeBounds,resetTrail,saveSnapshot | S:固定512方形预乘BGRA画布；轨迹最多24点并用双端队列淘汰；颜色、描边和拖尾参数来自CursorAppearance；动画关闭时不应用转向角
 render.h[DU6T]: F:声明Direct2D绘制器、画布绑定、轨迹状态和场景快照接口 | R:code:src/render.cpp,code:src/timeline.h,code:src/svg.h,code:src/multi_mouse.cpp | A:initialize,attachCanvas,render,resetTrail,saveSnapshot | S:画布由调用方持有且为自上而下32位DIB；轨迹容器支持常数时间头部淘汰；自动组复用窗口槽位时须清空轨迹
 schema.cpp[DC7M]: F:执行脚本所需 JSON Schema 子集校验并产生带路径错误 | R:code:src/schema.h,code:src/json.h,code:schema/script.schema.json | A:递归验证类型、引用、联合、属性、数组、数值和字符串限制，解析内嵌协议 Schema | S:仅解析本地井号引用，无法解析的引用直接返回；非法正则不阻断脚本；动作 oneOf 按 action 定位分支；不承担跨步骤配对校验
 schema.h[DC6T]: F:声明 Schema 问题结构和文档校验公共接口 | R:code:src/schema.cpp,code:src/json.h,code:src/script.cpp | A:提供任意 Schema 文档校验与内嵌脚本 Schema 便捷校验入口 | S:issues 参数追加结果而非清空，问题按遍历顺序返回；SchemaIssue.error 区分错误与警告
-script.cpp[DB8L]: F:读取默认配置、解析并深合并脚本选项，校验配对、蜂群模式并估算名义时长 | R:code:src/script.h,code:src/keyboard.cpp,code:schema/script.schema.json,code:src/timeline.cpp,code:src/colors.cpp,code:config/defaults.json | A:parseScript,mergeOptions,checkSemantics,chooseBackend,estimateDurationMs | S:cursor/autoMouse/animations/automationNotice/keyOverlay深合并；子任务关闭继承swarm避免递归；蜂群禁自动组；省略colorSeed时随机生成；显式主色优先自动配色
-script.h[DB8M]: F:定义鼠标键盘动作、光标外观、提示层、自动组动画蜂群选项和多轨任务强类型模型 | R:code:src/script.cpp,code:schema/script.schema.json,code:src/keyboard.h,code:src/timeline.h | A:CursorAppearance,AutomationNoticeOptions,KeyOverlayOptions,AutoMouseOptions,SwarmOptions,Options | S:解析前须Schema通过；拖尾默认白色且透明度宽度可配；子项options已与根配置合并；tasks的start保存at工作点且配对独立
+script.cpp[DB8L]: F:加载内嵌与用户默认配置、管理覆盖导入重置并解析合并脚本、校验语义及估算时长 | R:code:src/script.h,code:src/keyboard.cpp,code:schema/script.schema.json,code:src/timeline.cpp,code:src/colors.cpp,code:config/defaults.json | A:parseScript,mergeOptions,effectiveDefaultsJson,importDefaultsOverride,resetDefaultsOverride,checkSemantics | S:覆盖位于LOCALAPPDATA/GSimmouse/defaults.json且只含唯一options，校验后临时文件原子替换；嵌套选项含swarm深合并；子任务关闭swarm；蜂群禁自动组；显式主色优先自动配色
+script.h[DB8M]: F:定义鼠标键盘脚本强类型模型、外观提示与调度选项并声明默认配置管理接口 | R:code:src/script.cpp,code:schema/script.schema.json,code:src/keyboard.h,code:src/timeline.h | A:Script,Options,CursorAppearance,DefaultsResult,默认配置接口,脚本解析校验 | S:解析前须Schema通过；拖尾默认白色；子项options已与根合并；tasks的start保存at且配对独立；默认配置接口区分Invalid与Environment
 svg.h[KU6M]: F:把光标 SVG 路径子集转换为几何命令和采样包围盒 | R:code:src/render.cpp,code:src/main.cpp | A:解析绝对或相对 M、L、H、V、C、S、Q、T、Z，展开直线和曲线控制点 | S:弧线 A/a 显式报错；包围盒用三次32段、二次24段采样，仅用于取景和缩放，不改变绘制曲线
 timeline.cpp[DW8L]: F:编译输入动作与鼠标路径并采样生命周期、瞬移缩放和左右转向等视觉姿态 | R:code:src/timeline.h,code:src/script.cpp,code:src/multi_mouse.cpp,code:src/main.cpp | A:Timeline::build,buildSwarm,finishVisualTiming,cursorFrameAt,visualPosesAt,collectCursorRipples | S:仅无持键显式move选择自动组鼠标；持键不分身；瞬移动画不推迟输入；蜂群飞行不增加输入动作；姿态输出每次先清空再复用容量
 timeline.h[DW7S]: F:声明动作时间轴、鼠标生命周期、蜂群构造和含旋转缩放透明度的视觉姿态查询接口 | R:code:src/timeline.cpp,code:src/script.h,code:src/multi_mouse.cpp | A:Action,CursorPath,CursorPose,Timeline::buildSwarm,visualDurationMs,visualPosesAt | S:targetPoints使用零基步骤索引；路径生命周期左闭右开且槽位复用不复用身份；输出姿态接口复用调用方容量并在查询前清空
@@ -84,7 +84,7 @@ win32.h[IU6T]: F:声明Windows平台窗口、屏幕、画布、自动化提示�
 2026-11-29-dependency-hardening.md[SV2T]: F:记录依赖集成、运行诊断和发布边界的实施计划 | R:code:README.md,code:release.ps1 | A:依赖,诊断,发布 | S:-
 
 ===/<repository>/include/gsimmouse/===
-version.h[OV3T]: F:声明编译期版本宏供C++依赖接口使用 | R:code:VERSION | A:GSIMMOUSE_VERSION | S:-
+version.h[OV3T]: F:声明0.1.1编译期版本宏与C++常量供依赖方读取 | R:code:VERSION | A:GSIMMOUSE_VERSION_STRING,gsim::versionString | S:-
 
 ===/<repository>/config/===
 defaults.json[FC6T]: F:提供动画、自动化提示、按键提示和无参数动作时长的运行时默认配置 | R:code:src/script.cpp,code:docs/usage.md | A:options,animations,automationNotice,keyOverlay,defaultMoveMs/defaultWaitMs/defaultDragMs | S:程序按当前工作目录读取该文件；脚本显式options经深合并后覆盖模板值

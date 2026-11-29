@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-28T12:26:21Z",
-  "updated_at": "2026-11-29T06:21:41Z",
+  "updated_at": "2026-11-29T07:03:11Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -23,27 +23,27 @@
     },
     "CMakeLists.txt": {
       "role": "index",
-      "sha256": "53eb5ad06db241c034d8ba280f6c159890357b9e8989ea25b22581044abb8eed",
-      "size": 1710,
-      "normalized_sha256": "53eb5ad06db241c034d8ba280f6c159890357b9e8989ea25b22581044abb8eed"
+      "sha256": "cc3c541fec0a35a88c89b17c445b0f0d1ccdbd0639679390fa0e26ad42d026fb",
+      "size": 1990,
+      "normalized_sha256": "cc3c541fec0a35a88c89b17c445b0f0d1ccdbd0639679390fa0e26ad42d026fb"
     },
     "README.md": {
       "role": "index",
-      "sha256": "e7789c80696caea1efc6e3cb5255cd1d1bc47952ef641d8cb15557d626e94676",
-      "size": 11865,
-      "normalized_sha256": "be440256b10d0ffca9b1d256d61b1ce2786be7794f5e11300bfd76c4e3542f38"
+      "sha256": "5023b8472816041ea19600be5168439909fbf8725056619a5c1de1ce8cc6c34a",
+      "size": 12029,
+      "normalized_sha256": "a04b1b056a5b94df9d4bc3fea6a2405cca0d2b73fec307dd111097ff21eebfc5"
     },
     "VERSION": {
       "role": "index",
-      "sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67",
+      "sha256": "80447316529fc62014fbaa047fb67c51ac30e32830cda370405349d8d66d196c",
       "size": 6,
-      "normalized_sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67"
+      "normalized_sha256": "80447316529fc62014fbaa047fb67c51ac30e32830cda370405349d8d66d196c"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "7e787214fb5a0289bda4070318cfcbf9ea2406720191fc47f0489d7f89bae235",
-      "size": 21097,
-      "normalized_sha256": "7e787214fb5a0289bda4070318cfcbf9ea2406720191fc47f0489d7f89bae235"
+      "sha256": "fc8ed97f44c0725256562fe2da66405866570916cf1e7636347581dab7618087",
+      "size": 21424,
+      "normalized_sha256": "fc8ed97f44c0725256562fe2da66405866570916cf1e7636347581dab7618087"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -83,9 +83,9 @@
     },
     "build.ps1": {
       "role": "index",
-      "sha256": "b52dd3c888ffd025dee18f0069a2a576a63e63e84e6bc47e1e6447786e951e9a",
-      "size": 3739,
-      "normalized_sha256": "b52dd3c888ffd025dee18f0069a2a576a63e63e84e6bc47e1e6447786e951e9a"
+      "sha256": "5924e6c12d1d49d121cdf1e4bcfa578596f65abe22a740fb6aff03c9d75e0b34",
+      "size": 4771,
+      "normalized_sha256": "5924e6c12d1d49d121cdf1e4bcfa578596f65abe22a740fb6aff03c9d75e0b34"
     },
     "config/defaults.json": {
       "role": "index",
@@ -111,9 +111,9 @@
     },
     "docs/integration-prerequisite.md": {
       "role": "index",
-      "sha256": "4244cc008a19a72f4095b07fb39bad60d235804df65df13c13edcc6912a606c8",
-      "size": 6865,
-      "normalized_sha256": "4244cc008a19a72f4095b07fb39bad60d235804df65df13c13edcc6912a606c8"
+      "sha256": "fe797154c52e6e889c04230c9d7175cc5e3dd617857263c08f7563365ed7682e",
+      "size": 7155,
+      "normalized_sha256": "fe797154c52e6e889c04230c9d7175cc5e3dd617857263c08f7563365ed7682e"
     },
     "docs/keyboard-implementation.md": {
       "role": "index",
@@ -152,21 +152,21 @@
     },
     "docs/usage.md": {
       "role": "index",
-      "sha256": "37fa2c367461ddb558f723b5813bd938a19a18b39887b85a29fd8f50f3e8b6d4",
-      "size": 11418,
-      "normalized_sha256": "37fa2c367461ddb558f723b5813bd938a19a18b39887b85a29fd8f50f3e8b6d4"
+      "sha256": "5d67d19cfe132ba80d897d6c0300db80a1de6c838072d0d9e4bcb5fdb9bab831",
+      "size": 12732,
+      "normalized_sha256": "5d67d19cfe132ba80d897d6c0300db80a1de6c838072d0d9e4bcb5fdb9bab831"
     },
     "include/gsimmouse/version.h": {
       "role": "index",
-      "sha256": "6c22fe8f6cd7ff55fa127dd1133acbbb2b0b93edc8b39e2d40f552c64d26c923",
+      "sha256": "b06ca9af6199843900b969aee49563581f650eab30731d353eade2832b6fb933",
       "size": 487,
-      "normalized_sha256": "6c22fe8f6cd7ff55fa127dd1133acbbb2b0b93edc8b39e2d40f552c64d26c923"
+      "normalized_sha256": "b06ca9af6199843900b969aee49563581f650eab30731d353eade2832b6fb933"
     },
     "release.ps1": {
       "role": "index",
-      "sha256": "c3724494582e124f48e8a5c4437bc3dd3b82315f14019bc63d5d376bf44aa925",
-      "size": 1436,
-      "normalized_sha256": "c3724494582e124f48e8a5c4437bc3dd3b82315f14019bc63d5d376bf44aa925"
+      "sha256": "11d26767454d824a043927a6e73eb47d06d0f3b5e9906ad592305777afcb64d7",
+      "size": 1018,
+      "normalized_sha256": "11d26767454d824a043927a6e73eb47d06d0f3b5e9906ad592305777afcb64d7"
     },
     "samples/auto-mouse.json": {
       "role": "index",
@@ -386,9 +386,9 @@
     },
     "src/main.cpp": {
       "role": "index",
-      "sha256": "b07fd80cf46a5da08239c3f3bf4d51152966cf5ecea86250c41f7f9e6784a175",
-      "size": 33512,
-      "normalized_sha256": "b07fd80cf46a5da08239c3f3bf4d51152966cf5ecea86250c41f7f9e6784a175"
+      "sha256": "5c538c70eee338f3e17161efdeb992bc3416e536dfb7c08d07a0b3def9a09742",
+      "size": 35939,
+      "normalized_sha256": "5c538c70eee338f3e17161efdeb992bc3416e536dfb7c08d07a0b3def9a09742"
     },
     "src/multi_mouse.cpp": {
       "role": "index",
@@ -428,15 +428,15 @@
     },
     "src/script.cpp": {
       "role": "index",
-      "sha256": "649798def11f369b8ea87dd6dfcf3735395fb87155f894374bac3cc86bd0baaa",
-      "size": 33660,
-      "normalized_sha256": "649798def11f369b8ea87dd6dfcf3735395fb87155f894374bac3cc86bd0baaa"
+      "sha256": "1484febc17b675ec2c8fa611993eb44ad93cf51f04a8050497c371a67597a884",
+      "size": 43001,
+      "normalized_sha256": "1484febc17b675ec2c8fa611993eb44ad93cf51f04a8050497c371a67597a884"
     },
     "src/script.h": {
       "role": "index",
-      "sha256": "e364c6bbc28323d7ec62e7c8643d1a6ec762afe5f6e97c992b0811ac18f07f32",
-      "size": 5459,
-      "normalized_sha256": "e364c6bbc28323d7ec62e7c8643d1a6ec762afe5f6e97c992b0811ac18f07f32"
+      "sha256": "76b6e6a04064cb5ee356bf0b5494b17eb4cd990777c8eaf9ddcc49d58e7da2dc",
+      "size": 6150,
+      "normalized_sha256": "76b6e6a04064cb5ee356bf0b5494b17eb4cd990777c8eaf9ddcc49d58e7da2dc"
     },
     "src/svg.h": {
       "role": "index",
@@ -485,6 +485,12 @@
       "sha256": "c924ed8a56eb798b628790586d63d4f4d6dda295b95d6d0c4daab39c6105f923",
       "size": 8940,
       "normalized_sha256": "c924ed8a56eb798b628790586d63d4f4d6dda295b95d6d0c4daab39c6105f923"
+    },
+    "tests/defaults-embedding-test.ps1": {
+      "role": "observe",
+      "sha256": "8171d6afdcc94b1b3e0e15af57bdf3cd2a5fc61beacb003ebbcc2860374a8824",
+      "size": 3874,
+      "normalized_sha256": "8171d6afdcc94b1b3e0e15af57bdf3cd2a5fc61beacb003ebbcc2860374a8824"
     },
     "tests/keyboard-test.cpp": {
       "role": "observe",

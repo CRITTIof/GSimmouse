@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -24,6 +25,7 @@
 #include "json.h"
 #include "key_overlay.h"
 #include "mouse01_svg.inc"
+#include "reicon_license.inc"
 #include "multi_mouse.h"
 #include "render.h"
 #include "schema.h"
@@ -43,6 +45,7 @@ constexpr int kExitCancelled = 130;
 struct Args {
     std::string command;
     std::string scriptPath;
+    std::string defaultsSourcePath;
     bool dryRun = false;
     bool noRender = false;
     bool allowPhysical = false;
@@ -60,19 +63,49 @@ struct Args {
 };
 
 int defaultsCommand(const Args& args) {
-    const std::string path = "config/defaults.json";
     if (args.command != "defaults") return -1;
+    auto fail = [](DefaultsResult result, const std::string& error) {
+        std::cerr << "错误：" << error << "\n";
+        return result == DefaultsResult::Invalid ? kExitInvalidScript : kExitEnvironment;
+    };
     if (args.scriptPath.empty() || args.scriptPath == "show") {
-        std::ifstream input(path);
-        if (!input) { std::cerr << "未找到内置默认配置：" << path << "\n"; return kExitEnvironment; }
-        std::cout << input.rdbuf();
+        std::string json;
+        std::string error;
+        const DefaultsResult result = effectiveDefaultsJson(json, error);
+        if (result != DefaultsResult::Success) return fail(result, error);
+        std::cout << json;
+        return kExitSuccess;
+    }
+    if (args.scriptPath == "builtin") {
+        std::cout << embeddedDefaultsJson();
+        if (embeddedDefaultsJson().empty() || embeddedDefaultsJson().back() != '\n') {
+            std::cout << '\n';
+        }
+        return kExitSuccess;
+    }
+    if (args.scriptPath == "path") {
+        std::string path;
+        std::string error;
+        const DefaultsResult result = defaultsOverridePath(path, error);
+        if (result != DefaultsResult::Success) return fail(result, error);
+        std::cout << path << "\n";
+        return kExitSuccess;
+    }
+    if (args.scriptPath == "import") {
+        std::string error;
+        const DefaultsResult result = importDefaultsOverride(args.defaultsSourcePath, error);
+        if (result != DefaultsResult::Success) return fail(result, error);
+        std::cout << "已导入用户默认配置。\n";
         return kExitSuccess;
     }
     if (args.scriptPath == "reset") {
-        std::cout << "默认配置文件位于 " << path << "，请用版本库中的模板恢复。\n";
+        std::string error;
+        const DefaultsResult result = resetDefaultsOverride(error);
+        if (result != DefaultsResult::Success) return fail(result, error);
+        std::cout << "已删除用户覆盖，恢复 EXE 内嵌默认配置。\n";
         return kExitSuccess;
     }
-    std::cerr << "用法：gsim-cpp defaults show|reset\n";
+    std::cerr << "用法：gsim-cpp defaults show|builtin|path|import <文件>|reset\n";
     return kExitInvalidScript;
 }
 
@@ -93,6 +126,8 @@ const char* usage() {
            "  validate <脚本.json>   校验脚本（Schema + 语义）\n"
            "  run <脚本.json>        执行脚本\n"
            "  backends               显示虚拟屏幕与后端可用性\n"
+           "  defaults <操作>        查看、导入或重置默认配置\n"
+           "  licenses               查看内嵌字体版权和许可\n"
            "\n"
            "run 选项：\n"
            "  --dry-run              只打印计划，不注入\n"
@@ -181,15 +216,25 @@ bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
         return false;
     }
     const std::string first = positional[0];
-    if (first == "validate" || first == "run" || first == "backends" || first == "defaults") {
+    if (first == "validate" || first == "run" || first == "backends" || first == "defaults" || first == "licenses") {
         args.command = first;
-        if (first == "backends") {
+        if (first == "backends" || first == "licenses") {
             if (positional.size() > 1) {
-                error = "backends 不接受脚本路径";
+                error = first + " 不接受脚本路径";
                 return false;
             }
         } else if (first == "defaults") {
             args.scriptPath = positional.size() > 1 ? positional[1] : "show";
+            if (args.scriptPath == "import") {
+                if (positional.size() != 3) {
+                    error = "defaults import 需要配置文件路径";
+                    return false;
+                }
+                args.defaultsSourcePath = positional[2];
+            } else if (positional.size() > 2) {
+                error = "defaults " + args.scriptPath + " 不接受额外参数";
+                return false;
+            }
         } else if (positional.size() < 2) {
             error = std::string(first) + " 需要脚本路径";
             return false;
@@ -205,7 +250,7 @@ bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
 }
 
 bool readFile(const std::string& path, std::string& text, std::string& error) {
-    std::ifstream input(path, std::ios::binary);
+    std::ifstream input(std::filesystem::path(utf8ToWide(path)), std::ios::binary);
     if (!input) {
         error = "读不到脚本 " + path;
         return false;
@@ -807,7 +852,7 @@ int backendsCommand() {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int wmain(int argc, wchar_t** wideArgv) {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
     // 必须先声明 Per-Monitor V2：脚本坐标是物理像素，晚于窗口创建会拿到 DIP 虚拟化坐标。
@@ -817,7 +862,13 @@ int main(int argc, char** argv) {
 
     Args args;
     std::string error;
-    if (!parseArgs(argc, argv, args, error)) {
+    std::vector<std::string> utf8Arguments;
+    utf8Arguments.reserve(argc);
+    for (int i = 0; i < argc; ++i) utf8Arguments.push_back(wideToUtf8(wideArgv[i]));
+    std::vector<char*> argv;
+    argv.reserve(argc);
+    for (auto& argument : utf8Arguments) argv.push_back(argument.data());
+    if (!parseArgs(argc, argv.data(), args, error)) {
         std::cerr << "错误：" << error << "\n";
         CoUninitialize();
         return kExitInvalidScript;
@@ -826,6 +877,8 @@ int main(int argc, char** argv) {
     int exitCode = kExitSuccess;
     if (args.command == "backends") {
         exitCode = backendsCommand();
+    } else if (args.command == "licenses") {
+        std::cout << kReiconLicense;
     } else {
         exitCode = runCommand(args);
     }

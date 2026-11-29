@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    构建并打包 GSimmouse 可分发目录。
+    构建 GSimmouse 单文件发布目录。
 #>
 param(
     [string]$Output = "dist",
@@ -18,9 +18,4 @@ $destination = Join-Path $root $Output
 if (Test-Path $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
 New-Item -ItemType Directory -Path $destination | Out-Null
 Copy-Item $exeSource (Join-Path $destination 'gsim-cpp.exe')
-Copy-Item (Join-Path $root 'include') (Join-Path $destination 'include') -Recurse
-Copy-Item (Join-Path $root 'README.md') (Join-Path $destination 'README.md')
-Copy-Item (Join-Path $root 'VERSION') (Join-Path $destination 'VERSION')
-Copy-Item (Join-Path $root 'assets/ReiconFont-LICENSE.txt') (Join-Path $destination 'ReiconFont-LICENSE.txt')
-Copy-Item (Join-Path $root 'samples') (Join-Path $destination 'samples') -Recurse
-Write-Host "== 发布包已生成：$destination（版本 $version）" -ForegroundColor Green
+Write-Host "== 单文件发布包已生成：$destination（版本 $version）" -ForegroundColor Green

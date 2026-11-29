@@ -79,7 +79,7 @@ Ctrl+C 会请求取消并释放已按下的键。脚本本身应使用成对的 
     cmake --build build/cmake --config Release
     cmake --install build/cmake --config Release --prefix dist/install
 
-将可执行文件、运行所需资源和 config/defaults.json 一并部署，并从预期工作目录启动，以确保相对路径配置可读。部署后执行 validate 和 backends 冒烟检查。对 CDP 后端，还需由宿主应用负责启动带 remote debugging 的浏览器并保护调试端口；不要将调试端口暴露到不受信任网络。
+发布部署只需要 `gsim-cpp.exe`，默认配置、Schema、字体、字体许可和光标资源均已内嵌。需要修改当前用户默认值时，用 `defaults import <文件>` 写入 `%LOCALAPPDATA%\GSimmouse\defaults.json` 覆盖层，`defaults reset` 可恢复内嵌值。该覆盖对同一用户运行的所有副本生效，宿主需要固定行为时应在脚本中显式填写配置。`licenses` 可查看字体许可。部署后执行 `validate` 和 `backends` 冒烟检查。对 CDP 后端，还需由宿主应用负责启动带 remote debugging 的浏览器并保护调试端口；不要将调试端口暴露到不受信任网络。
 
 ## 10. 推荐生产检查
 

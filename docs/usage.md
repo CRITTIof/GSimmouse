@@ -14,7 +14,7 @@ GSimmouse 是 Windows C++20 命令行程序。它读取 JSON 脚本，绘制虚�
 
 ## 2. 配置继承规则
 
-根级 options 是默认配置。mice[] 或 tasks[] 中的 options 只覆盖该鼠标或任务明确写出的字段，其余字段继续继承根配置。动作中的 duration、easing、button 等再覆盖轨道配置。未写字段使用程序默认值；默认模板位于 config/defaults.json，可用 build\gsim-cpp.exe defaults show 查看。
+根级 options 是默认配置。mice[] 或 tasks[] 中的 options 只覆盖该鼠标或任务明确写出的字段，其余字段继续继承根配置。动作中的 duration、easing、button 等再覆盖轨道配置。构建时把 config/defaults.json 嵌入 EXE，运行不依赖当前目录下的配置文件；用户覆盖位于 LocalAppData。
 
 同一脚本只能使用一种执行结构：普通脚本用 steps，显式多鼠标用 mice，蜂群用 tasks。蜂群要求 options.swarm.enabled 为 true；蜂群与 autoMouse 不能同时启用。
 
@@ -170,7 +170,11 @@ tasks 的每项必须包含唯一 id、工作点 at 和 steps，可选 options�
     gsim-cpp validate <脚本.json>
     gsim-cpp run <脚本.json> [选项]
     gsim-cpp backends
+    gsim-cpp licenses
     gsim-cpp defaults show
+    gsim-cpp defaults builtin
+    gsim-cpp defaults path
+    gsim-cpp defaults import <配置文件>
     gsim-cpp defaults reset
 
 命令行覆盖优先于 JSON，并同步应用到多鼠标轨道。
@@ -197,4 +201,17 @@ tasks 的每项必须包含唯一 id、工作点 at 和 steps，可选 options�
 
 退出码：0 成功，2 脚本无效，3 执行失败，4 环境或后端不可用，130 用户取消。Ctrl+C 会释放仍按下的键；拖动和按键脚本应写出成对的 down/up。
 
-默认模板位于 config/defaults.json。修改后重新运行程序即可读取，脚本中的显式字段优先。生产脚本建议固定 colorSeed、后端、动作时长和提示层配置，以获得可重复结果。
+源码中的默认模板位于 `config/defaults.json`，并在构建时嵌入 EXE。`defaults builtin` 显示内嵌原值；`defaults import <配置文件>` 校验后把覆盖文件写入 `%LOCALAPPDATA%\GSimmouse\defaults.json`；`defaults show` 显示内嵌值与用户覆盖深合并后的配置；`defaults reset` 删除用户覆盖，无覆盖时也可执行。`licenses` 显示内嵌字体的完整版权和许可。
+
+例如，将以下内容保存为 `my-defaults.json`，执行 `gsim-cpp defaults import my-defaults.json`，即可让当前用户的默认移动时长变为 300 毫秒，并关闭自动化提示：
+
+```json
+{
+  "options": {
+    "defaultMoveMs": 300,
+    "automationNotice": { "enabled": false }
+  }
+}
+```
+
+覆盖文件必须只包含一个 `options` 对象，其中字段与根级 `options` 的 Schema 一致，可以只填写需要修改的字段。导入会替换上一份用户覆盖，未填写的字段恢复使用内嵌值；非法导入返回 2 并保留原覆盖。`defaults path` 显示实际保存位置；用户覆盖损坏时会显示错误，可用 `defaults reset` 恢复。配置优先级为内嵌默认值、用户覆盖、脚本根级 `options`、轨道或任务局部 `options`，再由命令行覆盖。`defaults show` 仅展示前两层的合并结果。生产脚本建议显式固定 `colorSeed`、后端、动作时长和提示层配置，以获得可重复结果。

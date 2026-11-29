@@ -41,11 +41,28 @@ $schemaInclude = "// 由 build.ps1 从 schema/script.schema.json 生成，勿手
     $schemaInclude,
     (New-Object Text.UTF8Encoding($false)))
 
-# 1c. 字体内嵌为二进制；运行时无需安装字体或访问网络。
+# 1c. 把默认配置内嵌；发布和运行不再依赖旁置 config 目录。
+$defaultsPath = Join-Path $root 'config\defaults.json'
+$defaultsText = [IO.File]::ReadAllText($defaultsPath, [Text.Encoding]::UTF8)
+$null = $defaultsText | ConvertFrom-Json
+$newline = [Environment]::NewLine
+$defaultsInclude = '// 由 build.ps1 从 config/defaults.json 生成，勿手改。' + $newline +
+    'static const char kEmbeddedDefaultsJson[] = R"GSIMDEFAULTS(' + $newline +
+    $defaultsText + $newline + ')GSIMDEFAULTS";' + $newline
+[IO.File]::WriteAllText(
+    (Join-Path $build 'defaults_json.inc'),
+    $defaultsInclude,
+    (New-Object Text.UTF8Encoding($false)))
+
+# 1d. 字体内嵌为二进制；运行时无需安装字体或访问网络。
 $fontBytes = [IO.File]::ReadAllBytes((Join-Path $root 'assets/ReiconFont-Regular.ttf'))
 $fontInclude = '// 由 build.ps1 从 ReiconFont v1.8.1 生成，勿手改。' + "`nstatic const unsigned char kReiconFont[] = {" +
     (($fontBytes | ForEach-Object { '0x{0:X2}' -f $_ }) -join ',') + '};'
 [IO.File]::WriteAllText((Join-Path $build 'reicon_font.inc'), $fontInclude, [Text.UTF8Encoding]::new($false))
+$licenseText = [IO.File]::ReadAllText((Join-Path $root 'assets/ReiconFont-LICENSE.txt'), [Text.Encoding]::UTF8)
+$licenseInclude = 'static const char kReiconLicense[] = R"GSIMLICENSE(' + $newline +
+    $licenseText + $newline + ')GSIMLICENSE";' + $newline
+[IO.File]::WriteAllText((Join-Path $build 'reicon_license.inc'), $licenseInclude, [Text.UTF8Encoding]::new($false))
 
 # 2. 定位 MSVC 环境。
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'

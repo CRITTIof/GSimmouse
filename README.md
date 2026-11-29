@@ -167,7 +167,7 @@ pwsh tests/swarm-validation.ps1
 
 默认动效全部开启。`options.automationNotice` 默认显示屏幕四边透明度渐变色条，并在顶部显示“自动化操作中”；色条从屏幕边缘向内透明度逐渐降低。可自定义 `text`、`color`、`opacity`、`width`、`topHeight` 和 `fontSize`，设置 `enabled:false` 可关闭；命令行可用 `--no-automation-notice` 临时关闭。
 
-`move`、`wait` 和 `drag` 省略时间参数时，分别使用 `options.defaultMoveMs`（400）、`options.defaultWaitMs`（250）和 `options.defaultDragMs`（600）。默认值来自 `config/defaults.json`，可用 `build\gsim-cpp.exe defaults show` 查看；修改该文件后重新运行即可生效。`defaults reset` 用于提示恢复版本库模板。
+`move`、`wait` 和 `drag` 省略时间参数时，分别使用 `options.defaultMoveMs`（400）、`options.defaultWaitMs`（250）和 `options.defaultDragMs`（600）。构建时会把 `config/defaults.json` 嵌入 EXE，发布后无需旁置配置文件。`defaults show` 查看生效配置，`defaults builtin` 查看内嵌配置，`defaults import <文件>` 导入当前用户覆盖，`defaults path` 显示覆盖文件位置，`defaults reset` 恢复内嵌值。`licenses` 查看随 EXE 内嵌的字体版权和许可。
 
 
 详细使用说明见 [docs/usage.md](docs/usage.md)，作为其他项目前置集成见 [docs/integration-prerequisite.md](docs/integration-prerequisite.md)。

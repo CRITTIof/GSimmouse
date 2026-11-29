@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GSimmouse VERSION 0.1.0 LANGUAGES CXX)
+project(GSimmouse VERSION 0.1.1 LANGUAGES CXX)
 
 if (NOT WIN32)
   message(FATAL_ERROR "GSimmouse 仅支持 Windows")
@@ -7,8 +7,13 @@ endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 set(GSIM_BUILD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build" CACHE PATH "build.ps1 生成的资源目录")
-if (NOT EXISTS "${GSIM_BUILD_DIR}/mouse01_svg.inc")
+if (NOT EXISTS "${GSIM_BUILD_DIR}/mouse01_svg.inc" OR
+    NOT EXISTS "${GSIM_BUILD_DIR}/script_schema.inc" OR
+    NOT EXISTS "${GSIM_BUILD_DIR}/defaults_json.inc" OR
+    NOT EXISTS "${GSIM_BUILD_DIR}/reicon_license.inc" OR
+    NOT EXISTS "${GSIM_BUILD_DIR}/reicon_font.inc")
   message(FATAL_ERROR "请先运行 pwsh build.ps1 生成 build/*.inc 资源")
 endif()
 
