@@ -11,7 +11,10 @@
       "primary": "#FFB347",
       "secondary": "#FF5E3A",
       "outline": "#FFF3E0",
-      "outlineWidth": 1.6
+      "outlineWidth": 1.6,
+      "trail": "#FFFFFF",
+      "trailOpacity": 0.65,
+      "trailWidth": 5.5
     }
   },
   "steps": [

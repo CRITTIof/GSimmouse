@@ -286,12 +286,13 @@ bool Renderer::render(HDC dc, const Frame& frame, double timeMs,
             if (life <= 0.02f) {
                 continue;
             }
-            trailBrush_->SetColor(D2D1::ColorF(0.176f, 0.776f, 1.0f, 0.43f * life * opacity));
+            trailBrush_->SetColor(colorOf(options_.cursor.trail,
+                                         static_cast<float>(options_.cursor.trailOpacity) * life * opacity));
             target_->DrawLine(D2D1::Point2F(static_cast<float>(previous.x),
                                             static_cast<float>(previous.y)),
                               D2D1::Point2F(static_cast<float>(current.x),
                                             static_cast<float>(current.y)),
-                              trailBrush_, 1.5f + 4.5f * life);
+                              trailBrush_, static_cast<float>(options_.cursor.trailWidth) * (0.33f + 0.67f * life));
         }
     }
 

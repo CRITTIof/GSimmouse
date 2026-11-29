@@ -1,10 +1,12 @@
 #include "script.h"
+#include "colors.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <random>
 
 namespace {
 
@@ -291,6 +293,13 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             parseColor(stringOr(*cursor, "outline", "#FFFFFF"), out.cursor.outline);
             out.cursor.outlineWidth =
                 std::clamp(numberOr(*cursor, "outlineWidth", 1.4), 0.0, 5.0);
+            parseColor(stringOr(*cursor, "trail", "#FFFFFF"), out.cursor.trail);
+            out.cursor.trailOpacity = std::clamp(numberOr(*cursor, "trailOpacity", 0.43), 0.0, 1.0);
+            out.cursor.trailWidth = std::clamp(numberOr(*cursor, "trailWidth", 4.5), 0.1, 12.0);
+        }
+        if (const auto* colorSeed = options->find("colorSeed");
+            colorSeed != nullptr && colorSeed->kind == gjson::Value::Kind::Number) {
+            out.colorSeed = static_cast<std::uint32_t>(colorSeed->number);
         }
 
         const std::string activity = stringOr(*options, "userActivity", "ignore");
@@ -317,6 +326,8 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
     const auto* nodes=tasks ? tasks : document.find("mice");
     if (nodes) {
         auto& children=tasks ? script.tasks : script.mice;
+        const std::uint32_t colorSeed = script.options.colorSeed.value_or(
+            static_cast<std::uint32_t>(std::random_device{}()));
         for (const auto& node : nodes->items) {
             gjson::Value child;
             child.kind = gjson::Value::Kind::Object;
@@ -338,8 +349,7 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             // 默认按轨分色；显式给出 primary 时尊重用户设置。
             const auto* appearance = options.find("cursor");
             if (!appearance || !appearance->find("primary")) {
-                static const char* colors[] = {"#4FD6FF", "#FFB454", "#C099FF", "#69E6A6", "#FF7999", "#FFF176"};
-                parseColor(colors[children.size() % 6], track.options.cursor.primary);
+                track.options.cursor.primary = generatedColor(colorSeed, static_cast<std::uint32_t>(children.size() + 1));
                 track.options.cursor.secondary = track.options.cursor.primary;
             }
             children.push_back(std::move(track));

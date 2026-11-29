@@ -109,7 +109,7 @@ build\gsim-cpp.exe run samples\multi-mouse.json --dry-run
 build\gsim-cpp.exe run samples\multi-mouse.json
 ```
 
-每个轨道使用唯一 `id`、可选 `start: [x,y]`、`options` 和 `steps`。轨道选项继承根 `options`，可单独覆盖外观、倍速、`backend`、`keyboardWindow`、`cdpPort` 和 `cdpUrl`。命令行选项覆盖所有轨道。未指定主色时自动分色。`userActivity`、`avoidUserCursor`、`conflictRadius` 和 `conflictTimeoutMs` 统一放在根选项。
+每个轨道使用唯一 `id`、可选 `start: [x,y]`、`options` 和 `steps`。轨道选项继承根 `options`，可单独覆盖外观、倍速、`backend`、`keyboardWindow`、`cdpPort` 和 `cdpUrl`。命令行选项覆盖所有轨道。未指定主色时按 `colorSeed` 使用 Colors.cpp 的 HLS 随机方案自动分色；省略 `colorSeed` 会随机取种子，指定后可复现颜色。`userActivity`、`avoidUserCursor`、`conflictRadius` 和 `conflictTimeoutMs` 统一放在根选项。
 
 画面同时运动；同一 Windows GUI 线程（可能包含多个窗口）或同一浏览器页面的输入按先到先服务排队，同刻按 `mice` 数组顺序。不同资源可以同时操作。鼠标按钮或键盘按住期间独占该资源，全部松开后释放；拖拽跨窗口仍发送到最初接收窗口。等待只冻结对应轨道，其他鼠标继续执行。持键事务中访问另一资源会明确报错；请先松开全部鼠标按钮和键盘按键。
 
@@ -151,7 +151,7 @@ pwsh tests/auto-mouse-validation.ps1
 
 `options.animations.enabled=true` 启用鼠标出入场渐变及零时间移动的双边缩放渐变，`fadeMs` 默认180、`teleportMs` 默认240毫秒。动画不推迟输入，按住按钮或键盘时不生成瞬移残影。
 
-`options.trailMs` 和 `options.rippleMs` 分别控制轨迹保留时间与点击/滚动波纹寿命，范围均为 0–5000 毫秒。
+`options.trailMs` 和 `options.rippleMs` 分别控制轨迹保留时间与点击/滚动波纹寿命，范围均为 0–5000 毫秒。`options.cursor.trail`、`trailOpacity` 和 `trailWidth` 控制拖尾颜色、透明度和宽度；拖尾默认白色。
 
 蜂群以 `tasks` 替代 `steps` / `mice`，启用 `options.swarm.enabled`，每个任务包含唯一 `id`、工作点 `at` 与完整 `steps`。每只鼠标从随机屏幕边缘飞入，完成整个任务再飞出；任务内拖动固定同一鼠标与原接收窗口。并发上限默认12，飞行不发送输入，取消释放活动输入且不启动剩余任务。
 

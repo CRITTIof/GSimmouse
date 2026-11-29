@@ -13,7 +13,7 @@ if (NOT EXISTS "${GSIM_BUILD_DIR}/mouse01_svg.inc")
 endif()
 
 set(GSIM_CORE_SOURCES
-  src/backends.cpp src/key_overlay.cpp src/keyboard.cpp src/multi_mouse.cpp
+  src/backends.cpp src/colors.cpp src/key_overlay.cpp src/keyboard.cpp src/multi_mouse.cpp
   src/render.cpp src/schema.cpp src/script.cpp src/timeline.cpp src/win32.cpp)
 add_library(gsimmouse-core STATIC ${GSIM_CORE_SOURCES})
 target_include_directories(gsimmouse-core PUBLIC include PRIVATE src "${GSIM_BUILD_DIR}")

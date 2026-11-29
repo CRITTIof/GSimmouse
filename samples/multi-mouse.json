@@ -4,7 +4,13 @@
   "description": "只移动，不点击；三个轨道同时开始，颜色默认区分。请按屏幕大小调整坐标。",
   "options": {
     "backend": "wm",
+    "colorSeed": 42,
     "trail": true,
+    "cursor": {
+      "trail": "#FFFFFF",
+      "trailOpacity": 0.5,
+      "trailWidth": 4.5
+    },
     "userActivity": "ignore",
     "conflictTimeoutMs": 5000
   },

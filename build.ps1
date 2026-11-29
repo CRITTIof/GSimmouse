@@ -65,7 +65,7 @@ if (-not (Test-Path $vcvars)) {
 
 # 3. 编译。
 $runtime = if ($DynamicCrt) { '/MD' } else { '/MT' }
-$sources = @('src\main.cpp', 'src\render.cpp', 'src\timeline.cpp', 'src\win32.cpp', 'src\script.cpp', 'src\schema.cpp', 'src\backends.cpp', 'src\keyboard.cpp', 'src\key_overlay.cpp', 'src\multi_mouse.cpp')
+$sources = @('src\main.cpp', 'src\render.cpp', 'src\timeline.cpp', 'src\win32.cpp', 'src\script.cpp', 'src\colors.cpp', 'src\schema.cpp', 'src\backends.cpp', 'src\keyboard.cpp', 'src\key_overlay.cpp', 'src\multi_mouse.cpp')
 $flags = @(
     '/nologo', '/std:c++20', '/EHsc', '/utf-8', '/W4', '/O2', $runtime,
     '/DNDEBUG', '/DNOMINMAX', '/DUNICODE', '/D_UNICODE',

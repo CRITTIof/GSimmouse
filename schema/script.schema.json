@@ -83,6 +83,9 @@
             "opacity": {
               "$ref": "#/$defs/options/properties/opacity"
             },
+            "colorSeed": {
+              "$ref": "#/$defs/options/properties/colorSeed"
+            },
             "cursor": {
               "$ref": "#/$defs/options/properties/cursor"
             },
@@ -224,6 +227,7 @@
           "description": "全局倍速，同时作用于动画、wait 与按住时长"
         },
         "backend": { "$ref": "#/$defs/backend", "default": "auto" },
+        "colorSeed": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "多鼠标自动配色种子；省略时随机生成" },
         "trail": { "type": "boolean", "default": true, "description": "是否绘制移动轨迹" },
         "trailMs": { "type": "number", "minimum": 0, "maximum": 5000, "default": 260, "description": "轨迹保留时长（毫秒）" },
         "rippleMs": { "type": "number", "minimum": 0, "maximum": 5000, "default": 320, "description": "点击和滚动波纹寿命（毫秒）" },
@@ -276,6 +280,26 @@
               "maximum": 5,
               "default": 1.4,
               "description": "描边宽度（1 倍缩放下的像素）"
+            },
+            "trail": {
+              "type": "string",
+              "pattern": "^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+              "default": "#FFFFFF",
+              "description": "拖尾颜色"
+            },
+            "trailOpacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.43,
+              "description": "拖尾不透明度"
+            },
+            "trailWidth": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 12,
+              "default": 4.5,
+              "description": "拖尾最大宽度"
             }
           }
         },

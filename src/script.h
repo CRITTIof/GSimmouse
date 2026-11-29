@@ -6,6 +6,7 @@
 #pragma once
 
 #include <optional>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,9 @@ struct CursorAppearance {
     Rgba secondary{0x0A, 0x6E, 0xC4, 255};
     Rgba outline{255, 255, 255, 255};
     double outlineWidth = 1.4;
+    Rgba trail{255, 255, 255, 255};
+    double trailOpacity = 0.43;
+    double trailWidth = 4.5;
 };
 
 struct AutoMouseOptions {
@@ -92,6 +96,7 @@ struct Options {
     AutoMouseOptions autoMouse;
     AnimationOptions animations;
     SwarmOptions swarm;
+    std::optional<std::uint32_t> colorSeed;
     double speed = 1.0;
     BackendKind backend = BackendKind::Auto;
     Easing easing;
