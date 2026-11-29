@@ -360,11 +360,11 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         for (const auto& node : nodes->items) {
             gjson::Value child;
             child.kind = gjson::Value::Kind::Object;
-            gjson::Value options;
-            options.kind = gjson::Value::Kind::Object;
-            if (!configuredOptions.members.empty()) options = configuredOptions;
-            if (const auto* overrides = node.find("options")) options = mergeOptions(options, *overrides);
-            child.members.emplace_back("options", options);
+            gjson::Value childOptions;
+            childOptions.kind = gjson::Value::Kind::Object;
+            if (!configuredOptions.members.empty()) childOptions = configuredOptions;
+            if (const auto* overrides = node.find("options")) childOptions = mergeOptions(childOptions, *overrides);
+            child.members.emplace_back("options", childOptions);
             child.members.emplace_back("steps", *node.find("steps"));
             Script track;
             if (!parseScript(child, track, error)) return false;
@@ -376,7 +376,7 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             if (const auto* at=node.find("at")) track.start=PointI{
                 static_cast<int>(at->items[0].number),static_cast<int>(at->items[1].number)};
             // 默认按轨分色；显式给出 primary 时尊重用户设置。
-            const auto* appearance = options.find("cursor");
+            const auto* appearance = childOptions.find("cursor");
             if (!appearance || !appearance->find("primary")) {
                 track.options.cursor.primary = generatedColor(colorSeed, static_cast<std::uint32_t>(children.size() + 1));
                 track.options.cursor.secondary = track.options.cursor.primary;

@@ -464,12 +464,14 @@ Frame Timeline::cursorFrameAt(std::size_t cursor, double timeMs) const {
         const double previousDx = previous.toX - previous.fromX;
         previousAngle = previousDx > 0.5 ? 8.0 : (previousDx < -0.5 ? -8.0 : 0.0);
     }
-    // 转向动画独立于淡入、瞬移等动画；即使 animations.enabled=false，
-    // 左右移动也会保留短暂的平滑转向。
-    constexpr double kTurnMs = 120.0;
-    const double turnProgress = std::clamp((time - segment.startMs) / kTurnMs, 0.0, 1.0);
-    const double easedTurn = 1.0 - std::pow(1.0 - turnProgress, 3.0);
-    frame.angle = previousAngle + (targetAngle - previousAngle) * easedTurn;
+    if (!animations_.enabled) {
+        frame.angle = targetAngle;
+    } else {
+        constexpr double kTurnMs = 120.0;
+        const double turnProgress = std::clamp((time - segment.startMs) / kTurnMs, 0.0, 1.0);
+        const double easedTurn = 1.0 - std::pow(1.0 - turnProgress, 3.0);
+        frame.angle = previousAngle + (targetAngle - previousAngle) * easedTurn;
+    }
     if (time>segment.startMs+segment.durationMs) frame.phase=Phase::Idle;
     return frame;
 }

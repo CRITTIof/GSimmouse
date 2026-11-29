@@ -421,6 +421,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
     std::vector<const Ripple*> rippleScratch;
     bool cancelled = false;
     bool failed = false;
+    bool automationNoticePresented = false;
 
     auto elapsedMs = [&](std::chrono::steady_clock::time_point now) {
         const double raw =
@@ -505,11 +506,12 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                     break;
                 }
                 ++presents;
-                if (!automationNotice.present(screen)) {
+                if (!automationNoticePresented && !automationNotice.present(screen)) {
                     std::cerr << "错误：提交自动化提示层失败\n";
                     failed = true;
                     break;
                 }
+                automationNoticePresented = true;
             }
             lastRenderElapsed = elapsed;
         }

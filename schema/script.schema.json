@@ -112,6 +112,18 @@
             },
             "animations": {
               "$ref": "#/$defs/animations"
+            },
+            "automationNotice": {
+              "$ref": "#/$defs/automationNotice"
+            },
+            "defaultMoveMs": {
+              "$ref": "#/$defs/options/properties/defaultMoveMs"
+            },
+            "defaultWaitMs": {
+              "$ref": "#/$defs/options/properties/defaultWaitMs"
+            },
+            "defaultDragMs": {
+              "$ref": "#/$defs/options/properties/defaultDragMs"
             }
           }
         },
@@ -513,7 +525,7 @@
     "waitStep": {
       "description": "等待指定时长，受 speed 缩放",
       "type": "object",
-      "required": ["action", "ms"],
+      "required": ["action"],
       "additionalProperties": false,
       "properties": {
         "action": { "const": "wait" },

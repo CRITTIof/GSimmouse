@@ -360,6 +360,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
     auto previous=start, lastActivity=start-std::chrono::seconds(10);
     unsigned lastTick=lastInputTick();
     double activeTime=0;
+    bool automationNoticePresented=false;
     int result=0;
     while (true) {
         const auto now=Clock::now();
@@ -455,7 +456,8 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
                 if (!draw(*track,track->time,screen,true,bounds,error)) { result=3; break; }
             }
         }
-        if (options.render && !automationNotice.present(screen)) { result=4; error="提交自动化提示层失败"; break; }
+        if (options.render && !automationNoticePresented && !automationNotice.present(screen)) { result=4; error="提交自动化提示层失败"; break; }
+        automationNoticePresented = automationNoticePresented || options.render;
         if (result || done) break;
         // 同步解析目标和创建资源的时间不属于任务执行；保持全部按住动作的实际时长。
         if (prepared) previous=Clock::now();
