@@ -311,13 +311,13 @@ bool LayeredWindow::present(int x, int y, int width, int height, const void* bgr
 
 bool AutomationNotice::create(const ScreenMetrics& screen, bool enabled,
                               const std::string& text, unsigned color, double opacity,
-                              int edgeWidth, int topHeight, int fontSize,
+                              int width, int topHeight, int fontSize,
                               std::string& error) {
     enabled_ = enabled;
     text_ = text;
     color_ = color;
     opacity_ = std::clamp(opacity, 0.0, 1.0);
-    width_ = std::max(1, edgeWidth);
+    width_ = std::max(1, width);
     topHeight_ = std::max(24, topHeight);
     fontSize_ = std::max(8, fontSize);
     screen_ = screen;

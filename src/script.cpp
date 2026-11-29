@@ -281,7 +281,6 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             out.automationNotice.text=stringOr(*notice,"text","自动化操作中");
             parseColor(stringOr(*notice,"color","#2D9CDB"),out.automationNotice.color);
             out.automationNotice.opacity=std::clamp(numberOr(*notice,"opacity",0.62),0.0,1.0);
-            out.automationNotice.edgeWidth=static_cast<int>(std::clamp(numberOr(*notice,"edgeWidth",20),1.0,128.0));
             out.automationNotice.topHeight=static_cast<int>(std::clamp(numberOr(*notice,"topHeight",48),24.0,160.0));
             out.automationNotice.fontSize=static_cast<int>(std::clamp(numberOr(*notice,"fontSize",18),8.0,72.0));
             out.automationNotice.width=static_cast<int>(std::clamp(numberOr(*notice,"width",24),1.0,128.0));

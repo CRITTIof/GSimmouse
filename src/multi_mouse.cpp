@@ -335,7 +335,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
                                  (static_cast<unsigned>(notice.color.g) << 8) |
                                  notice.color.b;
     if (options.render && !automationNotice.create(screen, notice.enabled, notice.text, noticeColor,
-                                                   notice.opacity, notice.edgeWidth, notice.topHeight,
+                                                   notice.opacity, notice.width, notice.topHeight,
                                                    notice.fontSize, error)) {
         std::fprintf(stderr,"错误：无法创建自动化提示层：%s\n",error.c_str()); return 4;
     }

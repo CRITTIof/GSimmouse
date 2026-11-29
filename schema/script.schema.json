@@ -234,7 +234,7 @@
         "text": { "type": "string", "maxLength": 120, "default": "自动化操作中" },
         "color": { "type": "string", "pattern": "^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", "default": "#2D9CDB" },
         "opacity": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.62 },
-        "edgeWidth": { "type": "integer", "minimum": 1, "maximum": 128, "default": 20 },
+        "width": { "type": "integer", "minimum": 1, "maximum": 128, "default": 24, "description": "屏幕四边统一色条宽度（像素）" },
         "topHeight": { "type": "integer", "minimum": 24, "maximum": 160, "default": 48 },
         "fontSize": { "type": "integer", "minimum": 8, "maximum": 72, "default": 18 }
         ,"width": { "type": "integer", "minimum": 1, "maximum": 128, "default": 24, "description": "四边统一色条宽度" }

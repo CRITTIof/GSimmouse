@@ -85,7 +85,7 @@ private:
 class AutomationNotice {
 public:
     bool create(const ScreenMetrics& screen, bool enabled, const std::string& text,
-                unsigned color, double opacity, int edgeWidth, int topHeight,
+                unsigned color, double opacity, int width, int topHeight,
                 int fontSize, std::string& error);
     bool present(const ScreenMetrics& screen);
     void hide();
