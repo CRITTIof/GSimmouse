@@ -346,7 +346,9 @@ bool AutomationNotice::present(const ScreenMetrics& screen) {
         const unsigned char alpha = static_cast<unsigned char>(std::clamp(
             std::lround(std::max({top, bottom, left, right}) * opacity_ * 255.0), 0L, 255L));
         auto* p = pixels + (static_cast<std::size_t>(y) * screen.width + x) * 4;
-        p[0] = b; p[1] = g; p[2] = r; p[3] = alpha;
+        // 先写未预乘颜色，文字绘制完成后统一转换为预乘 BGRA。
+        p[0] = b; p[1] = g; p[2] = r;
+        p[3] = alpha;
     }
     HDC dc = canvas_.dc();
     SetBkMode(dc, TRANSPARENT);
@@ -360,6 +362,16 @@ bool AutomationNotice::present(const ScreenMetrics& screen) {
     DrawTextW(dc, utf8ToWide(text_).c_str(), -1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(dc, old);
     DeleteObject(font);
+    for (int y = 0; y < screen.height; ++y) for (int x = 0; x < screen.width; ++x) {
+        auto* p = pixels + (static_cast<std::size_t>(y) * screen.width + x) * 4;
+        // 某些 GDI 路径会把文字像素的 alpha 清零；白色文字需要恢复提示层 alpha。
+        if (p[3] == 0 && p[0] > 200 && p[1] > 200 && p[2] > 200) {
+            p[3] = static_cast<unsigned char>(std::lround(opacity_ * 255.0));
+        }
+        p[0] = static_cast<unsigned char>((static_cast<unsigned>(p[0]) * p[3] + 127u) / 255u);
+        p[1] = static_cast<unsigned char>((static_cast<unsigned>(p[1]) * p[3] + 127u) / 255u);
+        p[2] = static_cast<unsigned char>((static_cast<unsigned>(p[2]) * p[3] + 127u) / 255u);
+    }
     return window_.present(screen.x, screen.y, screen.width, screen.height, pixels);
 }
 
