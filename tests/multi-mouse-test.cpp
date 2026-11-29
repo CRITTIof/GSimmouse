@@ -217,6 +217,8 @@ int runScript(const std::string& exe, const std::string& json, const char* flags
                 auto& check=*reinterpret_cast<OverlayCheck*>(parameter);
                 DWORD process=0; GetWindowThreadProcessId(window,&process);
                 if (process!=check.process || !IsWindowVisible(window)) return TRUE;
+                wchar_t title[128]{}; GetWindowTextW(window,title,128);
+                if (std::wstring(title).find(L"自动化提示") != std::wstring::npos) return TRUE;
                 ++check.count;
                 const auto style=GetWindowLongPtrW(window,GWL_EXSTYLE);
                 const DWORD expected=WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TOPMOST;
