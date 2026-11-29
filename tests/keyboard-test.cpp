@@ -62,7 +62,7 @@ void testRouting(HWND first, HWND second) {
 void testOverlay() {
     const HWND foreground=GetForegroundWindow();
     KeyOverlay overlay; std::string error;
-    require(overlay.initialize(error),"initialize font overlay");
+    require(overlay.initialize(52, 0.73, error),"initialize font overlay");
     require(!IsWindowVisible(overlay.hwnd()),"empty overlay hidden");
     require(overlay.update({key("Ctrl"),key("Shift"),key("A")},error),"render keycaps");
     require(IsWindowVisible(overlay.hwnd()),"pressed overlay visible");

@@ -237,7 +237,6 @@
         "width": { "type": "integer", "minimum": 1, "maximum": 128, "default": 24, "description": "屏幕四边统一色条宽度（像素）" },
         "topHeight": { "type": "integer", "minimum": 24, "maximum": 160, "default": 48 },
         "fontSize": { "type": "integer", "minimum": 8, "maximum": 72, "default": 18 }
-        ,"width": { "type": "integer", "minimum": 1, "maximum": 128, "default": 24, "description": "四边统一色条宽度" }
       }
     },
     "options": {
