@@ -73,6 +73,7 @@ private:
     ID2D1SolidColorBrush* scroll_ = nullptr;
 
     Options options_;
+    double trailLifeMs_ = 260.0;
     double cursorScale_ = 1.0;
     D2D1_RECT_F designBounds_{};
     std::deque<TrailSample> trail_;

@@ -278,6 +278,8 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             }
         }
         out.trail = booleanOr(*options, "trail", true);
+        out.trailMs = std::clamp(numberOr(*options, "trailMs", 260.0), 0.0, 5000.0);
+        out.rippleMs = std::clamp(numberOr(*options, "rippleMs", 320.0), 0.0, 5000.0);
         out.scale = std::clamp(numberOr(*options, "scale", 1.0), 0.5, 3.0);
         out.opacity = std::clamp(numberOr(*options, "opacity", 0.95), 0.0, 1.0);
 

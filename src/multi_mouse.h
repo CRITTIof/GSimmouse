@@ -21,6 +21,7 @@ struct MultiMouseRunOptions {
     bool render = true;
     int cancelAfterMs = -1;
     std::string snapshot;
+    bool profile = false;
 };
 
 struct SwarmFlight { PointI entry, exit; };

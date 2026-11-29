@@ -55,6 +55,7 @@ struct Args {
     std::optional<int> cdpPort;
     int cancelAfterMs = -1;  // 测试用：到点模拟一次取消
     std::string snapshot;
+    bool profile = false;
 };
 
 std::atomic<bool> g_cancelRequested{false};
@@ -85,8 +86,9 @@ const char* usage() {
            "  --user-activity <策略> ignore / pause / cancel\n"
            "  --cdp-port <端口>      覆盖 options.cdpPort\n"
            "  --no-trail             关闭移动轨迹\n"
-           "  --allow-physical       允许 physical 后端（本原型未实现）\n"
+           "  --allow-physical       已废弃；physical 始终拒绝真实系统输入\n"
            "  --snapshot <文件.bmp>  渲染中间帧并保存，不执行\n"
+           "  --profile              输出渲染、调度和输入耗时统计\n"
            "  -h, --help             显示帮助";
 }
 
@@ -144,6 +146,8 @@ bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
             args.cancelAfterMs = std::atoi(text.c_str());
         } else if (argument == "--snapshot") {
             if (!value("--snapshot", args.snapshot)) return false;
+        } else if (argument == "--profile") {
+            args.profile = true;
         } else if (!argument.empty() && argument[0] == '-') {
             error = "未知参数 " + argument + "\n\n" + usage();
             return false;
@@ -287,7 +291,7 @@ private:
 };
 
 int execute(const Script& script, const Timeline& timeline, Backend* backend, bool render,
-            const std::string& snapshotPath, int cancelAfterMs) {
+            const std::string& snapshotPath, int cancelAfterMs, bool profile) {
     const ScreenMetrics screen = virtualScreen();
 
     SvgPath svgPath;
@@ -378,6 +382,9 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
     std::size_t reportedSteps = 0;
     long long frames = 0;
     double totalWorkMs = 0.0;
+    long long presents = 0;
+    double lastRenderElapsed = -frameMs;
+    std::vector<const Ripple*> rippleScratch;
     bool cancelled = false;
     bool failed = false;
 
@@ -423,19 +430,34 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                 pausedTotalMs +=
                     std::chrono::duration<double, std::milli>(now - pauseStart).count();
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            double nextDueMs = frameMs;
+            for (std::size_t i = 0; i < timeline.actions().size(); ++i) {
+                if (!fired[i]) {
+                    nextDueMs = std::min(nextDueMs, std::max(0.5, timeline.actions()[i].atMs - elapsed));
+                    break;
+                }
+            }
+            const auto sleepMs = static_cast<long long>(std::clamp(nextDueMs, 1.0, 8.0));
+            std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
             continue;
         }
 
         const auto workStart = std::chrono::steady_clock::now();
         const double time = std::min(elapsed, timeline.durationMs());
         const Frame frame = timeline.frameAt(time);
-        std::vector<const Ripple*> ripples;
-        timeline.collectRipples(time, ripples);
+        bool actionDue = false;
+        for (std::size_t actionIndex = 0; actionIndex < timeline.actions().size(); ++actionIndex) {
+            if (!fired[actionIndex] && timeline.actions()[actionIndex].atMs <= elapsed) {
+                actionDue = true;
+                break;
+            }
+        }
+        const bool frameDue = elapsed - lastRenderElapsed >= frameMs;
+        timeline.collectRipples(time, rippleScratch);
 
-        if (render || !snapshotPath.empty()) {
+        if ((render || !snapshotPath.empty()) && (actionDue || frameDue || !render)) {
             SceneBounds bounds;
-            if (!renderer.render(canvas.dc(), frame, time, ripples, screen, bounds, error)) {
+            if (!renderer.render(canvas.dc(), frame, time, rippleScratch, screen, bounds, error)) {
                 std::cerr << "错误：" << error << "\n";
                 failed = true;
                 break;
@@ -448,7 +470,9 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                     failed = true;
                     break;
                 }
+                ++presents;
             }
+            lastRenderElapsed = elapsed;
         }
 
         // 先提交画面，再执行同一时刻到期的输入。
@@ -473,7 +497,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                        std::chrono::duration<double, std::milli>(
                            std::chrono::steady_clock::now() - waitStart)
                                .count() < 2000.0) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(8));
                 }
             }
 
@@ -548,9 +572,11 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
     if (displayKeys) keyOverlay.update({},error);
     if (cancelled) {
         std::cout << "已取消。\n";
+        if (profile) std::printf("== 性能：帧=%lld 提交=%lld 平均绘制=%.2fms\n",frames,presents,totalWorkMs/std::max<long long>(frames,1));
         return kExitCancelled;
     }
     if (failed) {
+        if (profile) std::printf("== 性能：帧=%lld 提交=%lld 平均绘制=%.2fms\n",frames,presents,totalWorkMs/std::max<long long>(frames,1));
         return kExitExecutionFailed;
     }
 
@@ -567,6 +593,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                     ? "未改变"
                     : "有变化（可能来自用户操作）",
                 foregroundBefore == foregroundAfter ? "未改变" : "有变化");
+    if (profile) std::printf("== 性能：帧=%lld 提交=%lld 平均绘制=%.2fms\n",frames,presents,totalWorkMs/std::max<long long>(frames,1));
     return kExitSuccess;
 }
 
@@ -648,6 +675,7 @@ int runCommand(const Args& args) {
         MultiMouseRunOptions options;
         options.dryRun=args.dryRun; options.render=!args.noRender;
         options.cancelAfterMs=args.cancelAfterMs; options.snapshot=args.snapshot;
+        options.profile=args.profile;
         return runMultiMouse(script,options,g_cancelRequested,svgPathData(kMouseSvg));
     }
 
@@ -666,8 +694,8 @@ int runCommand(const Args& args) {
     std::unique_ptr<Backend> backend;
     std::string error;
     if (!args.dryRun || hasTargets) {
-        if (kind == BackendKind::Physical && !args.allowPhysical) {
-            std::cerr << "错误：physical 后端会移动真实光标，需显式 --allow-physical\n";
+        if (kind == BackendKind::Physical && !physicalAllowed(args.allowPhysical)) {
+            std::cerr << "错误：physical 后端当前仅为兼容占位，始终拒绝真实系统输入\n";
             return kExitEnvironment;
         }
         backend = createBackend(kind, script.options, error);
@@ -717,7 +745,7 @@ int runCommand(const Args& args) {
     }
 
     return execute(script, timeline, backend.get(), !args.noRender, args.snapshot,
-                   args.cancelAfterMs);
+                   args.cancelAfterMs, args.profile);
 }
 
 int backendsCommand() {

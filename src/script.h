@@ -96,6 +96,8 @@ struct Options {
     BackendKind backend = BackendKind::Auto;
     Easing easing;
     bool trail = true;
+    double trailMs = 260.0;
+    double rippleMs = 320.0;
     double scale = 1.0;
     double opacity = 0.95;
     CursorAppearance cursor;

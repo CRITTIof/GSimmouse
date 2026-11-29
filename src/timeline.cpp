@@ -44,7 +44,7 @@ bool Timeline::build(const Script& script, double startX, double startY,
     animations_=options.animations;
     animations_.fadeMs/=speed;
     animations_.teleportMs/=speed;
-    rippleLifeMs_ = kDefaultRippleMs / speed;
+    rippleLifeMs_ = options.rippleMs / speed;
 
     std::set<MouseButton> pressed;
     std::set<std::string> pressedKeys;

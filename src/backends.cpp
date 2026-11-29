@@ -132,6 +132,36 @@ std::string jsonEscape(const std::string& text) {
 
 }  // namespace
 
+BackendFailureKind classifyBackendError(const std::string& error) {
+    if (error.empty()) return BackendFailureKind::None;
+    if (error.find("权限") != std::string::npos || error.find("UIPI") != std::string::npos)
+        return BackendFailureKind::PermissionDenied;
+    if (error.find("不支持") != std::string::npos || error.find("physical") != std::string::npos)
+        return BackendFailureKind::Unsupported;
+    if (error.find("可能已生效") != std::string::npos || error.find("可能已发送") != std::string::npos ||
+        error.find("可能已经发送") != std::string::npos)
+        return BackendFailureKind::PossiblySent;
+    if (error.find("WebSocket") != std::string::npos || error.find("CDP") != std::string::npos ||
+        error.find("连接") != std::string::npos || error.find("WinHttp") != std::string::npos)
+        return BackendFailureKind::Transport;
+    if (error.find("窗口") != std::string::npos || error.find("目标") != std::string::npos ||
+        error.find("元素") != std::string::npos || error.find("页面") != std::string::npos)
+        return BackendFailureKind::TargetUnavailable;
+    return BackendFailureKind::Transport;
+}
+
+const char* backendFailureKindName(BackendFailureKind kind) {
+    switch (kind) {
+        case BackendFailureKind::None: return "none";
+        case BackendFailureKind::TargetUnavailable: return "target_unavailable";
+        case BackendFailureKind::PermissionDenied: return "permission_denied";
+        case BackendFailureKind::Unsupported: return "unsupported";
+        case BackendFailureKind::Transport: return "transport";
+        case BackendFailureKind::PossiblySent: return "possibly_sent";
+    }
+    return "transport";
+}
+
 void WmBackend::excludeWindow(HWND hwnd) {
     if (hwnd != nullptr) {
         excluded_.insert(hwnd);
@@ -723,6 +753,10 @@ struct CdpBackend::Impl {
     }
 
     bool sendText(const std::string& text, std::string& error) {
+        if (websocket == nullptr) {
+            error = "CDP 连接已关闭";
+            return false;
+        }
         const DWORD result = WinHttpWebSocketSend(
             websocket, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
             const_cast<char*>(text.data()), static_cast<DWORD>(text.size()));
@@ -734,6 +768,10 @@ struct CdpBackend::Impl {
     }
 
     bool receiveMessage(std::string& message, std::string& error) {
+        if (websocket == nullptr) {
+            error = "CDP 连接已关闭";
+            return false;
+        }
         message.clear();
         std::vector<char> buffer(64 * 1024);
         while (true) {
@@ -886,7 +924,13 @@ CdpBackend::~CdpBackend() {
 bool CdpBackend::releasePendingMouse(std::string& error) {
     if (!pendingMouseRelease_) return true;
     gjson::Value ignored;
-    if (!impl_->call("Input.dispatchMouseEvent",*pendingMouseRelease_,ignored,error)) return false;
+    if (!impl_->call("Input.dispatchMouseEvent",*pendingMouseRelease_,ignored,error)) {
+        if (classifyBackendError(error)==BackendFailureKind::Transport) {
+            connected_ = false;
+            error = "CDP 补发鼠标释放失败，状态可能已发送：" + error;
+        }
+        return false;
+    }
     pendingMouseRelease_.reset();
     return true;
 }
@@ -1077,7 +1121,12 @@ bool CdpBackend::dispatchKey(const Key& key, bool down, std::string& error) {
     if (!text.empty()) params += ",\"text\":\"" + jsonEscape(text) + "\",\"unmodifiedText\":\"" + jsonEscape(keyText(key,0)) + "\"";
     params += "}";
     gjson::Value ignored;
-    return impl_->call("Input.dispatchKeyEvent",params,ignored,error);
+    if (impl_->call("Input.dispatchKeyEvent",params,ignored,error)) return true;
+    if (classifyBackendError(error)==BackendFailureKind::Transport) {
+        connected_ = false;
+        error = "CDP 按键事件发送失败，状态可能已发送：" + error;
+    }
+    return false;
 }
 
 bool CdpBackend::keyDown(const Key& key, int x, int y, std::string& error) {
@@ -1122,5 +1171,6 @@ std::unique_ptr<Backend> createBackend(BackendKind kind, const Options& options,
 }
 
 bool physicalAllowed(bool allowPhysical) {
-    return allowPhysical;
+    (void)allowPhysical;
+    return false;
 }

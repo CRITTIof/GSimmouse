@@ -14,6 +14,19 @@
 
 #include "script.h"
 
+enum class BackendFailureKind {
+    None,
+    TargetUnavailable,
+    PermissionDenied,
+    Unsupported,
+    Transport,
+    PossiblySent,
+};
+
+/// 将后端返回的稳定中文错误映射为可供依赖方记录和重试策略使用的类别。
+BackendFailureKind classifyBackendError(const std::string& error);
+const char* backendFailureKindName(BackendFailureKind kind);
+
 class Backend {
 public:
     virtual ~Backend() = default;
@@ -185,5 +198,5 @@ private:
 /// 创建后端；失败时 error 为中文原因。
 std::unique_ptr<Backend> createBackend(BackendKind kind, const Options& options, std::string& error);
 
-/// 当前进程能否使用 physical 后端（本原型不实现，显式拒绝）。
+/// 当前版本始终返回 false；physical 仅保留脚本兼容占位，不会执行真实系统输入。
 bool physicalAllowed(bool allowPhysical);

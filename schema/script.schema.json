@@ -75,6 +75,8 @@
             "trail": {
               "$ref": "#/$defs/options/properties/trail"
             },
+            "trailMs": { "type": "number", "minimum": 0, "maximum": 5000, "default": 260 },
+            "rippleMs": { "type": "number", "minimum": 0, "maximum": 5000, "default": 320 },
             "scale": {
               "$ref": "#/$defs/options/properties/scale"
             },
@@ -223,6 +225,8 @@
         },
         "backend": { "$ref": "#/$defs/backend", "default": "auto" },
         "trail": { "type": "boolean", "default": true, "description": "是否绘制移动轨迹" },
+        "trailMs": { "type": "number", "minimum": 0, "maximum": 5000, "default": 260, "description": "轨迹保留时长（毫秒）" },
+        "rippleMs": { "type": "number", "minimum": 0, "maximum": 5000, "default": 320, "description": "点击和滚动波纹寿命（毫秒）" },
         "scale": {
           "type": "number",
           "minimum": 0.5,

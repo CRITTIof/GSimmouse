@@ -136,6 +136,7 @@ bool Renderer::buildGeometry(const SvgPath& path, ID2D1PathGeometry** geometry,
 
 bool Renderer::initialize(const SvgPath& mouse01, const Options& options, std::string& error) {
     options_ = options;
+    trailLifeMs_ = std::clamp(options.trailMs, 0.0, 5000.0) / std::max(options.speed, 0.1);
     cursorScale_ = std::clamp(options.scale, 0.5, 3.0);
 
     const HRESULT factoryResult =
@@ -197,7 +198,7 @@ void Renderer::updateTrail(const Frame& frame, double timeMs) {
         lastTrailX_ = frame.x;
         lastTrailY_ = frame.y;
     }
-    const double cutoff = timeMs - 260.0;
+    const double cutoff = timeMs - trailLifeMs_;
     while (!trail_.empty() && trail_.front().timeMs < cutoff) {
         trail_.pop_front();
     }
@@ -281,7 +282,7 @@ bool Renderer::render(HDC dc, const Frame& frame, double timeMs,
             const TrailSample& previous = trail_[i - 1];
             const TrailSample& current = trail_[i];
             const double age = timeMs - current.timeMs;
-            const float life = static_cast<float>(std::clamp(1.0 - age / 260.0, 0.0, 1.0));
+            const float life = static_cast<float>(std::clamp(1.0 - age / std::max(trailLifeMs_, 1.0), 0.0, 1.0));
             if (life <= 0.02f) {
                 continue;
             }

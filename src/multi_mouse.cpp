@@ -11,6 +11,7 @@
 #include <memory>
 #include <random>
 #include <thread>
+#include <numeric>
 
 SwarmFlight swarmFlight(const ScreenMetrics& screen, unsigned seed, std::size_t task) {
     std::seed_seq sequence{seed,static_cast<unsigned>(task)};
@@ -73,6 +74,10 @@ struct Track {
     double launchMs=0;
     bool finished=false;
     bool waiting=false;
+    long long renderCount=0;
+    double renderMs=0;
+    long long presentCount=0;
+    double waitMs=0;
     double waitStart=0;
     std::string resource;
     std::vector<Action> held;
@@ -131,6 +136,7 @@ bool dispatch(Track& track, const Action& a, std::string& error) {
 
 bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
           SceneBounds& bounds, std::string& error) {
+    const auto started=Clock::now();
     auto& poses=track.poseScratch;
     track.timeline.visualPosesAt(time,poses);
     if (poses.size()>track.visuals.size()) { error="鼠标动画窗口容量不足"; return false; }
@@ -163,8 +169,11 @@ bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
         if (present && !visual.overlay->present(bounds.x,bounds.y,visual.renderer.canvasSize(),visual.renderer.canvasSize(),visual.canvas.bits())) {
             error="提交鼠标覆盖层失败（错误码 "+std::to_string(GetLastError())+"）"; return false;
         }
+        if (present) ++track.presentCount;
     }
     if (present) track.lastRenderMs=time;
+    ++track.renderCount;
+    track.renderMs += std::chrono::duration<double,std::milli>(Clock::now()-started).count();
     return true;
 }
 
@@ -388,6 +397,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
                     std::printf("== 鼠标 %s 等待输入资源\n",track.script->id.c_str());
                 }
                 track.time=action.atMs;
+                    track.waitMs += delta;
                 blocked[selected]=true;
                 if (activeTime-track.waitStart>=script.options.conflictTimeoutMs) { error="鼠标 "+track.script->id+" 冲突等待超时"; result=3; break; }
                 continue;
@@ -438,12 +448,28 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
         // 同步解析目标和创建资源的时间不属于任务执行；保持全部按住动作的实际时长。
         if (prepared) previous=Clock::now();
         pumpMessages();
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        double nextDueMs=16.7;
+        for (const auto& track : tracks) {
+            if (track->finished) continue;
+            if (track->next < track->timeline.actions().size()) {
+                nextDueMs=std::min(nextDueMs, std::max(0.5,
+                    track->timeline.actions()[track->next].atMs-track->time));
+            }
+            const double sinceRender = track->time - track->lastRenderMs;
+            nextDueMs=std::min(nextDueMs, std::max(0.5,16.7-sinceRender));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(
+            static_cast<long long>(std::clamp(nextDueMs,1.0,8.0))));
     }
     if (result==3) std::fprintf(stderr,"错误：%s\n",error.c_str());
     for (auto it=tracks.rbegin();it!=tracks.rend();++it) if (!(*it)->release() && result==0) result=3;
     if (showKeys) keyOverlay.update({},error);
     if (result==130) std::puts("已取消，已尝试释放各鼠标持有的输入。");
     else if (!result) std::printf("== 完成：%zu 只鼠标\n",jobs.size());
+    if (options.profile) {
+        long long renders=0,presents=0; double renderMs=0,waitMs=0;
+        for (const auto& track : tracks) { renders+=track->renderCount; presents+=track->presentCount; renderMs+=track->renderMs; waitMs+=track->waitMs; }
+        std::printf("== 性能：轨道=%zu 绘制=%lld 提交=%lld 绘制耗时=%.1fms 输入等待=%.1fms\n",tracks.size(),renders,presents,renderMs,waitMs);
+    }
     return result;
 }

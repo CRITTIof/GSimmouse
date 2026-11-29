@@ -22,6 +22,16 @@ pwsh build.ps1 -DynamicCrt
 
 默认使用静态 CRT（`/MT`），`-DynamicCrt` 使用动态 CRT（`/MD`）。
 
+作为其他 C++ 项目的依赖时，先运行 `pwsh build.ps1` 生成内嵌资源，再使用 CMake 构建 `gsimmouse-core` 静态库：
+
+```powershell
+cmake -S . -B build/cmake
+cmake --build build/cmake --config Release
+cmake --install build/cmake --config Release --prefix dist/install
+```
+
+依赖方可包含 `include/gsimmouse/version.h` 获取版本号；CLI 仍由 `gsim-cpp` 目标提供。
+
 ## 使用
 
 ```powershell
@@ -31,6 +41,7 @@ build\gsim-cpp.exe run samples\hello.json
 build\gsim-cpp.exe run samples\hello.json --scale 2 --opacity 0.55
 build\gsim-cpp.exe run samples\hello.json --user-activity pause
 build\gsim-cpp.exe run samples\browser-cdp.json --cdp-port 9222
+build\gsim-cpp.exe run samples\swarm-demo.json --profile
 ```
 
 CDP 示例需要以调试端口启动的 Edge 或 Chrome。运行 `--help` 查看命令和选项。退出码：`0` 成功、`2` 脚本无效、`3` 执行失败、`4` 环境不满足、`130` 用户取消。
@@ -69,11 +80,13 @@ tests\cancel-test.exe "$PWD\build\gsim-cpp.exe" "$PWD\samples\still-demo.json" b
 }
 ```
 
-wm/uia 将键消息发给 `keyboardWindow` 标题包含指定文本的窗口内的焦点控件；省略该选项时，使用虚拟光标命中窗口内的焦点控件。按住期间固定接收窗口，抬键、取消和执行失败后的清理仍使用原接收窗口。工具不会主动抢焦点、移动真实光标或注入系统级输入。wm/uia 的消息模拟不改变目标线程的全局键盘状态，依赖 `GetKeyState`、Raw Input 或系统快捷键的程序可能不响应组合键；这类限制无法用普通窗口消息消除。
+wm/uia 将键消息发给 `keyboardWindow` 标题包含指定文本的窗口内的焦点控件；省略该选项时，使用虚拟光标命中窗口内的焦点控件。按住期间固定接收窗口，抬键、取消和执行失败后的清理仍使用原接收窗口。工具不会主动抢焦点、移动真实光标或注入系统级输入。wm/uia 的消息模拟不改变目标线程的全局键盘状态，依赖 `GetKeyState`、Raw Input 或系统快捷键的程序可能不响应组合键；这类限制无法用普通窗口消息消除。后端还会为失败提供稳定类别：`target_unavailable`（目标失效）、`permission_denied`（权限/UIPI）、`transport`（CDP 或通信失败）、`possibly_sent`（连接中断时无法确认事件是否已到达）和 `unsupported`（后端能力不支持），供依赖方决定是否重试。
 
 cdp 使用已连接页面的焦点元素，先用点击步骤或页面本身设置焦点。浏览器无需 `keyboardWindow`；使用 `options.cdpUrl` 选择页面。支持键盘事件的修饰键状态及按美式键盘映射的 Shift 字符输入，不实现输入法、任意 Unicode 文本输入或长按自动重复。
 
 默认在主屏幕工作区底部中央显示当前脚本按住的键：半透明、无标题、置顶、鼠标穿透、不抢焦点。松开后移除键帽，无按键时隐藏。`options.showKeys=false` 只关闭按键窗口；`--no-render` 关闭所有覆盖窗口。只显示脚本模拟按键，不监听真实键盘。取消时会补发尚未释放的键；接收窗口销毁或连接失效会输出清理错误，用户取消仍返回 `130`。
+
+使用 `--profile` 可输出绘制次数、分层窗口提交次数、绘制耗时和输入等待时间，用于依赖方压测。
 
 键帽使用 ReiconFont v1.8.1，构建时内嵌，无需系统安装。字体、映射与 SIL OFL 1.1 许可位于 `assets/ReiconFont-*`。示例 `samples/keyboard-demo.json` 需先修改窗口标题，也可用 `run samples/keyboard-demo.json --dry-run` 查看计划。
 
@@ -84,7 +97,7 @@ pwsh tests/cdp-keyboard-test.ps1  # 需要 Microsoft Edge，使用独立无头�
 
 ## 限制
 
-仅支持 Windows。`physical` 后端当前显式拒绝执行；多显示器与负坐标行为受实际桌面环境影响。
+仅支持 Windows。`physical` 后端是兼容占位，当前版本无论是否传入 `--allow-physical` 都会拒绝执行，不会移动真实系统光标；多显示器与负坐标行为受实际桌面环境影响。
 
 ## 多鼠标并行
 
@@ -137,6 +150,8 @@ pwsh tests/auto-mouse-validation.ps1
 ## 动画与蜂群
 
 `options.animations.enabled=true` 启用鼠标出入场渐变及零时间移动的双边缩放渐变，`fadeMs` 默认180、`teleportMs` 默认240毫秒。动画不推迟输入，按住按钮或键盘时不生成瞬移残影。
+
+`options.trailMs` 和 `options.rippleMs` 分别控制轨迹保留时间与点击/滚动波纹寿命，范围均为 0–5000 毫秒。
 
 蜂群以 `tasks` 替代 `steps` / `mice`，启用 `options.swarm.enabled`，每个任务包含唯一 `id`、工作点 `at` 与完整 `steps`。每只鼠标从随机屏幕边缘飞入，完成整个任务再飞出；任务内拖动固定同一鼠标与原接收窗口。并发上限默认12，飞行不发送输入，取消释放活动输入且不启动剩余任务。
 

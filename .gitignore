@@ -1,5 +1,6 @@
 # 构建产物
 build/
+dist*/
 tests/*.exe
 tests/*.obj
 tests/cancel-out.txt
