@@ -81,3 +81,24 @@ private:
     int width_ = 0;
     int height_ = 0;
 };
+
+class AutomationNotice {
+public:
+    bool create(const ScreenMetrics& screen, bool enabled, const std::string& text,
+                unsigned color, double opacity, int edgeWidth, int topHeight,
+                int fontSize, std::string& error);
+    bool present(const ScreenMetrics& screen);
+    void hide();
+    HWND hwnd() const { return window_.hwnd(); }
+private:
+    LayeredWindow window_;
+    Canvas canvas_;
+    bool enabled_ = true;
+    std::string text_;
+    unsigned color_ = 0x2D9CDB;
+    double opacity_ = 0.62;
+    int edgeWidth_ = 20;
+    int topHeight_ = 48;
+    int fontSize_ = 18;
+    ScreenMetrics screen_;
+};

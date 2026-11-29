@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <random>
 
@@ -138,7 +140,7 @@ gjson::Value mergeOptions(gjson::Value base, const gjson::Value& overrides) {
         auto found = std::find_if(base.members.begin(), base.members.end(),
             [&](const auto& item) { return item.first == name; });
         if (found == base.members.end()) base.members.emplace_back(name, value);
-        else if (name == "cursor" || name == "autoMouse" || name == "animations") found->second = mergeOptions(found->second, value);
+        else if (name == "cursor" || name == "autoMouse" || name == "animations" || name == "automationNotice") found->second = mergeOptions(found->second, value);
         else found->second = value;
     }
     return base;
@@ -246,10 +248,25 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
     script.name = stringOr(document, "name", "");
     script.description = stringOr(document, "description", "");
 
-    if (const gjson::Value* options = document.find("options")) {
+    gjson::Value configuredOptions;
+    configuredOptions.kind = gjson::Value::Kind::Object;
+    std::ifstream defaultsFile("config/defaults.json", std::ios::binary);
+    if (defaultsFile) {
+        std::string defaultsText((std::istreambuf_iterator<char>(defaultsFile)), {});
+        gjson::Value defaultsDocument;
+        std::string defaultsError;
+        if (gjson::Parser(defaultsText).parse(defaultsDocument, defaultsError)) {
+            if (const auto* defaults = defaultsDocument.find("options")) configuredOptions = *defaults;
+        }
+    }
+    if (const gjson::Value* explicitOptions = document.find("options")) {
+        configuredOptions = mergeOptions(configuredOptions, *explicitOptions);
+    }
+    const gjson::Value* options = configuredOptions.members.empty() ? document.find("options") : &configuredOptions;
+    if (options) {
         Options& out = script.options;
         if (const auto* animation=options->find("animations")) {
-            out.animations.enabled=booleanOr(*animation,"enabled",false);
+            out.animations.enabled=booleanOr(*animation,"enabled",true);
             out.animations.fadeMs=numberOr(*animation,"fadeMs",180);
             out.animations.teleportMs=numberOr(*animation,"teleportMs",240);
         }
@@ -258,6 +275,15 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             out.swarm.concurrency=static_cast<int>(numberOr(*swarm,"concurrency",12));
             out.swarm.travelMs=numberOr(*swarm,"travelMs",600);
             if (const auto* seed=swarm->find("seed")) out.swarm.seed=static_cast<unsigned>(seed->number);
+        }
+        if (const auto* notice=options->find("automationNotice")) {
+            out.automationNotice.enabled=booleanOr(*notice,"enabled",true);
+            out.automationNotice.text=stringOr(*notice,"text","自动化操作中");
+            parseColor(stringOr(*notice,"color","#2D9CDB"),out.automationNotice.color);
+            out.automationNotice.opacity=std::clamp(numberOr(*notice,"opacity",0.62),0.0,1.0);
+            out.automationNotice.edgeWidth=static_cast<int>(std::clamp(numberOr(*notice,"edgeWidth",20),1.0,128.0));
+            out.automationNotice.topHeight=static_cast<int>(std::clamp(numberOr(*notice,"topHeight",48),24.0,160.0));
+            out.automationNotice.fontSize=static_cast<int>(std::clamp(numberOr(*notice,"fontSize",18),8.0,72.0));
         }
         if (const auto* automatic = options->find("autoMouse")) {
             out.autoMouse.enabled = booleanOr(*automatic,"enabled",false);
@@ -314,6 +340,9 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         out.keyboardWindow = stringOr(*options, "keyboardWindow", "");
         out.showKeys = booleanOr(*options, "showKeys", true);
         out.clickHoldMs = numberOr(*options, "clickHoldMs", 60.0);
+        out.defaultMoveMs = std::clamp(numberOr(*options, "defaultMoveMs", 400.0), 0.0, 60000.0);
+        out.defaultWaitMs = std::clamp(numberOr(*options, "defaultWaitMs", 250.0), 0.0, 60000.0);
+        out.defaultDragMs = std::clamp(numberOr(*options, "defaultDragMs", 600.0), 0.0, 60000.0);
         out.doubleClickIntervalMs = numberOr(*options, "doubleClickIntervalMs", 500.0);
         out.cdpPort = static_cast<int>(numberOr(*options, "cdpPort", 9222));
         const std::string cdpUrl = stringOr(*options, "cdpUrl", "");
@@ -333,7 +362,7 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             child.kind = gjson::Value::Kind::Object;
             gjson::Value options;
             options.kind = gjson::Value::Kind::Object;
-            if (const auto* defaults = document.find("options")) options = *defaults;
+            if (!configuredOptions.members.empty()) options = configuredOptions;
             if (const auto* overrides = node.find("options")) options = mergeOptions(options, *overrides);
             child.members.emplace_back("options", options);
             child.members.emplace_back("steps", *node.find("steps"));
@@ -367,8 +396,8 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         const std::string action = stringOr(node, "action", "");
         Step step;
         step.label = stringOr(node, "label", "");
-        step.duration = numberOr(node, "duration", 400.0);
-        step.dragDuration = numberOr(node, "duration", 600.0);
+        step.duration = numberOr(node, "duration", script.options.defaultMoveMs);
+        step.dragDuration = numberOr(node, "duration", script.options.defaultDragMs);
 
         if (action == "move") {
             step.kind = Step::Kind::Move;
@@ -462,7 +491,7 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             if (const auto* hold = node.find("holdMs")) step.holdMs = hold->number;
         } else if (action == "wait") {
             step.kind = Step::Kind::Wait;
-            step.ms = numberOr(node, "ms", 0.0);
+            step.ms = numberOr(node, "ms", script.options.defaultWaitMs);
         } else {
             error = "未知动作：" + action;
             return false;

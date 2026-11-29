@@ -329,10 +329,12 @@ bool Renderer::render(HDC dc, const Frame& frame, double timeMs,
     const float canvasY = static_cast<float>(frame.y - bounds.y);
     const D2D1::Matrix3x2F world =
         D2D1::Matrix3x2F::Scale(scale * pressScale, scale * pressScale) *
+        D2D1::Matrix3x2F::Rotation(static_cast<float>(frame.angle)) *
         D2D1::Matrix3x2F::Translation(canvasX, canvasY);
 
     target_->SetTransform(
         D2D1::Matrix3x2F::Scale(scale * pressScale, scale * pressScale) *
+        D2D1::Matrix3x2F::Rotation(static_cast<float>(frame.angle)) *
         D2D1::Matrix3x2F::Translation(canvasX + (dragging ? 7.0f : 2.2f),
                                       canvasY + (dragging ? 9.0f : 3.2f)));
     target_->FillGeometry(active_, shadow_);

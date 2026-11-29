@@ -47,6 +47,7 @@ struct Args {
     bool noRender = false;
     bool allowPhysical = false;
     bool noTrail = false;
+    bool noAutomationNotice = false;
     std::optional<std::string> backend;
     std::optional<double> speed;
     std::optional<double> scale;
@@ -57,6 +58,23 @@ struct Args {
     std::string snapshot;
     bool profile = false;
 };
+
+int defaultsCommand(const Args& args) {
+    const std::string path = "config/defaults.json";
+    if (args.command != "defaults") return -1;
+    if (args.scriptPath.empty() || args.scriptPath == "show") {
+        std::ifstream input(path);
+        if (!input) { std::cerr << "未找到内置默认配置：" << path << "\n"; return kExitEnvironment; }
+        std::cout << input.rdbuf();
+        return kExitSuccess;
+    }
+    if (args.scriptPath == "reset") {
+        std::cout << "默认配置文件位于 " << path << "，请用版本库中的模板恢复。\n";
+        return kExitSuccess;
+    }
+    std::cerr << "用法：gsim-cpp defaults show|reset\n";
+    return kExitInvalidScript;
+}
 
 std::atomic<bool> g_cancelRequested{false};
 
@@ -116,6 +134,8 @@ bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
             args.allowPhysical = true;
         } else if (argument == "--no-trail") {
             args.noTrail = true;
+        } else if (argument == "--no-automation-notice") {
+            args.noAutomationNotice = true;
         } else if (argument == "--backend") {
             std::string text;
             if (!value("--backend", text)) return false;
@@ -161,13 +181,15 @@ bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
         return false;
     }
     const std::string first = positional[0];
-    if (first == "validate" || first == "run" || first == "backends") {
+    if (first == "validate" || first == "run" || first == "backends" || first == "defaults") {
         args.command = first;
         if (first == "backends") {
             if (positional.size() > 1) {
                 error = "backends 不接受脚本路径";
                 return false;
             }
+        } else if (first == "defaults") {
+            args.scriptPath = positional.size() > 1 ? positional[1] : "show";
         } else if (positional.size() < 2) {
             error = std::string(first) + " 需要脚本路径";
             return false;
@@ -315,6 +337,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
     renderer.attachCanvas(canvas.dc(), canvas.bits());
 
     LayeredWindow overlay;
+    AutomationNotice automationNotice;
     KeyOverlay keyOverlay;
     const bool displayKeys=render && script.options.showKeys && std::any_of(
         timeline.actions().begin(),timeline.actions().end(),[](const Action& a){return a.kind==ActionKind::KeyDown;});
@@ -328,6 +351,17 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
         if (backend != nullptr) {
             backend->excludeWindow(overlay.hwnd());
         }
+        const auto& notice = script.options.automationNotice;
+        const unsigned noticeColor = (static_cast<unsigned>(notice.color.r) << 16) |
+                                     (static_cast<unsigned>(notice.color.g) << 8) |
+                                     notice.color.b;
+        if (!automationNotice.create(screen, notice.enabled, notice.text, noticeColor,
+                                     notice.opacity, notice.edgeWidth, notice.topHeight,
+                                     notice.fontSize, error)) {
+            std::cerr << "错误：无法创建自动化提示层：" << error << "\n";
+            return kExitEnvironment;
+        }
+        if (automationNotice.hwnd() && backend) backend->excludeWindow(automationNotice.hwnd());
     }
 
     if (displayKeys) {
@@ -471,6 +505,11 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                     break;
                 }
                 ++presents;
+                if (!automationNotice.present(screen)) {
+                    std::cerr << "错误：提交自动化提示层失败\n";
+                    failed = true;
+                    break;
+                }
             }
             lastRenderElapsed = elapsed;
         }
@@ -570,6 +609,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
 
     if (!heldKeyboard.release()) failed=true;
     if (displayKeys) keyOverlay.update({},error);
+    automationNotice.hide();
     if (cancelled) {
         std::cout << "已取消。\n";
         if (profile) std::printf("== 性能：帧=%lld 提交=%lld 平均绘制=%.2fms\n",frames,presents,totalWorkMs/std::max<long long>(frames,1));
@@ -598,6 +638,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
 }
 
 int runCommand(const Args& args) {
+    if (args.command == "defaults") return defaultsCommand(args);
     gjson::Value document;
     Script script;
     int exitCode = kExitSuccess;
@@ -627,6 +668,7 @@ int runCommand(const Args& args) {
     if (args.noTrail) {
         script.options.trail = false;
     }
+    if (args.noAutomationNotice) script.options.automationNotice.enabled = false;
     if (args.scale.has_value()) {
         script.options.scale = std::clamp(*args.scale, 0.5, 3.0);
     }
@@ -650,6 +692,7 @@ int runCommand(const Args& args) {
         if (args.backend) mouse.options.backend=script.options.backend;
         if (args.speed) mouse.options.speed=script.options.speed;
         if (args.noTrail) mouse.options.trail=false;
+        if (args.noAutomationNotice) mouse.options.automationNotice.enabled=false;
         if (args.scale) mouse.options.scale=script.options.scale;
         if (args.opacity) mouse.options.opacity=script.options.opacity;
         if (args.cdpPort) mouse.options.cdpPort=script.options.cdpPort;

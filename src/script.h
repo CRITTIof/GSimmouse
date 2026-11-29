@@ -80,9 +80,19 @@ struct AutoMouseOptions {
 };
 
 struct AnimationOptions {
-    bool enabled = false;
+    bool enabled = true;
     double fadeMs = 180;
     double teleportMs = 240;
+};
+
+struct AutomationNoticeOptions {
+    bool enabled = true;
+    std::string text = "自动化操作中";
+    Rgba color{0x2D, 0x9C, 0xDB, 255};
+    double opacity = 0.62;
+    int edgeWidth = 20;
+    int topHeight = 48;
+    int fontSize = 18;
 };
 
 struct SwarmOptions {
@@ -95,6 +105,7 @@ struct SwarmOptions {
 struct Options {
     AutoMouseOptions autoMouse;
     AnimationOptions animations;
+    AutomationNoticeOptions automationNotice;
     SwarmOptions swarm;
     std::optional<std::uint32_t> colorSeed;
     double speed = 1.0;
@@ -112,6 +123,9 @@ struct Options {
     int conflictTimeoutMs = 5000;
     bool stopOnError = true;
     double clickHoldMs = 60.0;
+    double defaultMoveMs = 400.0;
+    double defaultWaitMs = 250.0;
+    double defaultDragMs = 600.0;
     double doubleClickIntervalMs = 500.0;
     int cdpPort = 9222;
     std::optional<std::string> cdpUrl;

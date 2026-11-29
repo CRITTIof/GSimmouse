@@ -188,7 +188,7 @@
     "animations": {
       "type": "object", "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": false },
+        "enabled": { "type": "boolean", "default": true },
         "fadeMs": { "type": "number", "minimum": 0, "maximum": 2000, "default": 180 },
         "teleportMs": { "type": "number", "minimum": 0, "maximum": 2000, "default": 240 }
       }
@@ -212,12 +212,25 @@
         "overflow": { "enum": ["replaceOldest", "stopAdding"], "default": "replaceOldest" }
       }
     },
+    "automationNotice": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "text": { "type": "string", "maxLength": 120, "default": "自动化操作中" },
+        "color": { "type": "string", "pattern": "^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", "default": "#2D9CDB" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.62 },
+        "edgeWidth": { "type": "integer", "minimum": 1, "maximum": 128, "default": 20 },
+        "topHeight": { "type": "integer", "minimum": 24, "maximum": 160, "default": 48 },
+        "fontSize": { "type": "integer", "minimum": 8, "maximum": 72, "default": 18 }
+      }
+    },
     "options": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "autoMouse": { "$ref": "#/$defs/autoMouse" },
         "animations": { "$ref": "#/$defs/animations" },
+        "automationNotice": { "$ref": "#/$defs/automationNotice" },
         "swarm": { "$ref": "#/$defs/swarm" },
         "speed": {
           "type": "number",
@@ -339,6 +352,9 @@
           "default": 60,
           "description": "按下到抬起的默认时长（毫秒）"
         },
+        "defaultMoveMs": { "type": "number", "minimum": 0, "maximum": 60000, "default": 400 },
+        "defaultWaitMs": { "type": "number", "minimum": 0, "maximum": 60000, "default": 250 },
+        "defaultDragMs": { "type": "number", "minimum": 0, "maximum": 60000, "default": 600 },
         "doubleClickIntervalMs": {
           "type": "number",
           "minimum": 50,

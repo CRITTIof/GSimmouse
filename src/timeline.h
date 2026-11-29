@@ -70,6 +70,7 @@ struct Frame {
     double opacity = 1.0;
     double scale = 1.0;
     bool trail = true;
+    double angle = 0.0;
 };
 
 struct TeleportEffect { double atMs=0, fromX=0, fromY=0; };

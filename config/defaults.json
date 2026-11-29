@@ -1,0 +1,9 @@
+{
+  "options": {
+    "animations": { "enabled": true, "fadeMs": 180, "teleportMs": 240 },
+    "automationNotice": { "enabled": true, "text": "自动化操作中", "color": "#2D9CDB", "opacity": 0.62, "edgeWidth": 20, "topHeight": 48, "fontSize": 18 },
+    "defaultMoveMs": 400,
+    "defaultWaitMs": 250,
+    "defaultDragMs": 600
+  }
+}

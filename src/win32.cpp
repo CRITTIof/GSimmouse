@@ -2,6 +2,8 @@
 
 #include <cwctype>
 #include <cstring>
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace {
@@ -305,4 +307,62 @@ bool LayeredWindow::present(int x, int y, int width, int height, const void* bgr
     info.prcDirty = nullptr;
 
     return UpdateLayeredWindowIndirect(hwnd_, &info) != 0;
+}
+
+bool AutomationNotice::create(const ScreenMetrics& screen, bool enabled,
+                              const std::string& text, unsigned color, double opacity,
+                              int edgeWidth, int topHeight, int fontSize,
+                              std::string& error) {
+    enabled_ = enabled;
+    text_ = text;
+    color_ = color;
+    opacity_ = std::clamp(opacity, 0.0, 1.0);
+    edgeWidth_ = std::max(1, edgeWidth);
+    topHeight_ = std::max(24, topHeight);
+    fontSize_ = std::max(8, fontSize);
+    screen_ = screen;
+    if (!enabled_) return true;
+    if (!canvas_.create(screen.width, screen.height, error)) return false;
+    return window_.create(screen.width, screen.height, L"GSimmouse 自动化提示", error);
+}
+
+bool AutomationNotice::present(const ScreenMetrics& screen) {
+    if (!enabled_) return true;
+    if (screen.width != screen_.width || screen.height != screen_.height ||
+        screen.x != screen_.x || screen.y != screen_.y) return false;
+    auto* pixels = static_cast<unsigned char*>(canvas_.bits());
+    const unsigned char r = static_cast<unsigned char>((color_ >> 16) & 0xFFu);
+    const unsigned char g = static_cast<unsigned char>((color_ >> 8) & 0xFFu);
+    const unsigned char b = static_cast<unsigned char>(color_ & 0xFFu);
+    for (int y = 0; y < screen.height; ++y) for (int x = 0; x < screen.width; ++x) {
+        const double top = y < topHeight_ ? 1.0 - static_cast<double>(y) / topHeight_ : 0.0;
+        const double bottom = y >= screen.height - topHeight_
+                                  ? static_cast<double>(y - (screen.height - topHeight_)) / topHeight_
+                                  : 0.0;
+        const double left = x < edgeWidth_ ? 1.0 - static_cast<double>(x) / edgeWidth_ : 0.0;
+        const double right = x >= screen.width - edgeWidth_
+                                 ? static_cast<double>(x - (screen.width - edgeWidth_)) / edgeWidth_
+                                 : 0.0;
+        const unsigned char alpha = static_cast<unsigned char>(std::clamp(
+            std::lround(std::max({top, bottom, left, right}) * opacity_ * 255.0), 0L, 255L));
+        auto* p = pixels + (static_cast<std::size_t>(y) * screen.width + x) * 4;
+        p[0] = b; p[1] = g; p[2] = r; p[3] = alpha;
+    }
+    HDC dc = canvas_.dc();
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    HFONT font = CreateFontW(-fontSize_, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                             L"Microsoft YaHei UI");
+    HGDIOBJ old = SelectObject(dc, font);
+    RECT rect{0, 0, screen.width, topHeight_};
+    DrawTextW(dc, utf8ToWide(text_).c_str(), -1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(dc, old);
+    DeleteObject(font);
+    return window_.present(screen.x, screen.y, screen.width, screen.height, pixels);
+}
+
+void AutomationNotice::hide() {
+    if (window_.hwnd()) ShowWindow(window_.hwnd(), SW_HIDE);
 }

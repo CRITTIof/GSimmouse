@@ -326,13 +326,24 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
         std::printf("== 多鼠标快照已写入：%s\n",options.snapshot.c_str()); return 0;
     }
     KeyOverlay keyOverlay;
+    AutomationNotice automationNotice;
     showKeys=showKeys && options.render;
     if (showKeys && !keyOverlay.initialize(error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
+    const auto& notice = script.options.automationNotice;
+    const unsigned noticeColor = (static_cast<unsigned>(notice.color.r) << 16) |
+                                 (static_cast<unsigned>(notice.color.g) << 8) |
+                                 notice.color.b;
+    if (options.render && !automationNotice.create(screen, notice.enabled, notice.text, noticeColor,
+                                                   notice.opacity, notice.edgeWidth, notice.topHeight,
+                                                   notice.fontSize, error)) {
+        std::fprintf(stderr,"错误：无法创建自动化提示层：%s\n",error.c_str()); return 4;
+    }
     auto excludeOverlays=[&]() {
         for (auto& track : tracks) if (track->backend) {
             for (const auto& other : tracks) for (const auto& visual : other->visuals)
                 if (visual->overlay && visual->overlay->hwnd()) track->backend->excludeWindow(visual->overlay->hwnd());
             track->backend->excludeWindow(keyOverlay.hwnd());
+            track->backend->excludeWindow(automationNotice.hwnd());
         }
     };
     excludeOverlays();
@@ -444,6 +455,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
                 if (!draw(*track,track->time,screen,true,bounds,error)) { result=3; break; }
             }
         }
+        if (options.render && !automationNotice.present(screen)) { result=4; error="提交自动化提示层失败"; break; }
         if (result || done) break;
         // 同步解析目标和创建资源的时间不属于任务执行；保持全部按住动作的实际时长。
         if (prepared) previous=Clock::now();
@@ -464,6 +476,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
     if (result==3) std::fprintf(stderr,"错误：%s\n",error.c_str());
     for (auto it=tracks.rbegin();it!=tracks.rend();++it) if (!(*it)->release() && result==0) result=3;
     if (showKeys) keyOverlay.update({},error);
+    automationNotice.hide();
     if (result==130) std::puts("已取消，已尝试释放各鼠标持有的输入。");
     else if (!result) std::printf("== 完成：%zu 只鼠标\n",jobs.size());
     if (options.profile) {

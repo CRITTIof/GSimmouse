@@ -456,6 +456,8 @@ Frame Timeline::cursorFrameAt(std::size_t cursor, double timeMs) const {
     frame.phase = segment.phase;
     frame.button = segment.button;
     frame.progress = progress;
+    const double dx = segment.toX - segment.fromX;
+    frame.angle = dx > 0.5 ? 8.0 : (dx < -0.5 ? -8.0 : 0.0);
     if (time>segment.startMs+segment.durationMs) frame.phase=Phase::Idle;
     return frame;
 }
