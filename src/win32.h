@@ -97,8 +97,8 @@ private:
     std::string text_;
     unsigned color_ = 0x2D9CDB;
     double opacity_ = 0.62;
-    int edgeWidth_ = 20;
     int topHeight_ = 48;
     int fontSize_ = 18;
+    int width_ = 24;
     ScreenMetrics screen_;
 };

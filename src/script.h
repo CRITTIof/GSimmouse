@@ -93,6 +93,12 @@ struct AutomationNoticeOptions {
     int edgeWidth = 20;
     int topHeight = 48;
     int fontSize = 18;
+    int width = 24;
+};
+
+struct KeyOverlayOptions {
+    int fontSize = 52;
+    double backgroundOpacity = 0.73;
 };
 
 struct SwarmOptions {
@@ -106,6 +112,7 @@ struct Options {
     AutoMouseOptions autoMouse;
     AnimationOptions animations;
     AutomationNoticeOptions automationNotice;
+    KeyOverlayOptions keyOverlay;
     SwarmOptions swarm;
     std::optional<std::uint32_t> colorSeed;
     double speed = 1.0;

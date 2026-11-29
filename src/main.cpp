@@ -365,7 +365,8 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
     }
 
     if (displayKeys) {
-        if (!keyOverlay.initialize(error)) {
+        if (!keyOverlay.initialize(script.options.keyOverlay.fontSize,
+                                   script.options.keyOverlay.backgroundOpacity, error)) {
             std::cerr << "错误：" << error << "\n";
             return kExitEnvironment;
         }

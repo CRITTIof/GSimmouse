@@ -140,7 +140,7 @@ gjson::Value mergeOptions(gjson::Value base, const gjson::Value& overrides) {
         auto found = std::find_if(base.members.begin(), base.members.end(),
             [&](const auto& item) { return item.first == name; });
         if (found == base.members.end()) base.members.emplace_back(name, value);
-        else if (name == "cursor" || name == "autoMouse" || name == "animations" || name == "automationNotice") found->second = mergeOptions(found->second, value);
+        else if (name == "cursor" || name == "autoMouse" || name == "animations" || name == "automationNotice" || name == "keyOverlay") found->second = mergeOptions(found->second, value);
         else found->second = value;
     }
     return base;
@@ -284,6 +284,7 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             out.automationNotice.edgeWidth=static_cast<int>(std::clamp(numberOr(*notice,"edgeWidth",20),1.0,128.0));
             out.automationNotice.topHeight=static_cast<int>(std::clamp(numberOr(*notice,"topHeight",48),24.0,160.0));
             out.automationNotice.fontSize=static_cast<int>(std::clamp(numberOr(*notice,"fontSize",18),8.0,72.0));
+            out.automationNotice.width=static_cast<int>(std::clamp(numberOr(*notice,"width",24),1.0,128.0));
         }
         if (const auto* automatic = options->find("autoMouse")) {
             out.autoMouse.enabled = booleanOr(*automatic,"enabled",false);
@@ -339,6 +340,10 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         out.stopOnError = booleanOr(*options, "stopOnError", true);
         out.keyboardWindow = stringOr(*options, "keyboardWindow", "");
         out.showKeys = booleanOr(*options, "showKeys", true);
+        if (const auto* keyOverlay = options->find("keyOverlay")) {
+            out.keyOverlay.fontSize = static_cast<int>(std::clamp(numberOr(*keyOverlay, "fontSize", 52), 12.0, 128.0));
+            out.keyOverlay.backgroundOpacity = std::clamp(numberOr(*keyOverlay, "backgroundOpacity", 0.73), 0.0, 1.0);
+        }
         out.clickHoldMs = numberOr(*options, "clickHoldMs", 60.0);
         out.defaultMoveMs = std::clamp(numberOr(*options, "defaultMoveMs", 400.0), 0.0, 60000.0);
         out.defaultWaitMs = std::clamp(numberOr(*options, "defaultWaitMs", 250.0), 0.0, 60000.0);

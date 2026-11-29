@@ -7,11 +7,13 @@
 class KeyOverlay {
 public:
     ~KeyOverlay();
-    bool initialize(std::string& error);
+    bool initialize(int fontSize, double backgroundOpacity, std::string& error);
     bool update(const std::vector<Key>& keys, std::string& error);
     HWND hwnd() const { return window_.hwnd(); }
 private:
     HANDLE fontResource_ = nullptr;
     HFONT font_ = nullptr;
+    int fontSize_ = 52;
+    double backgroundOpacity_ = 0.73;
     LayeredWindow window_;
 };

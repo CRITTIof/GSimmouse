@@ -3,17 +3,20 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 
 KeyOverlay::~KeyOverlay() {
     if (font_) DeleteObject(font_);
     if (fontResource_) RemoveFontMemResourceEx(fontResource_);
 }
 
-bool KeyOverlay::initialize(std::string& error) {
+bool KeyOverlay::initialize(int fontSize, double backgroundOpacity, std::string& error) {
+    fontSize_ = std::clamp(fontSize, 12, 128);
+    backgroundOpacity_ = std::clamp(backgroundOpacity, 0.0, 1.0);
     DWORD count=0;
     fontResource_=AddFontMemResourceEx(const_cast<unsigned char*>(kReiconFont),sizeof(kReiconFont),nullptr,&count);
     if (!fontResource_ || !count) { error="无法加载内嵌 ReiconFont v1.8.1"; return false; }
-    font_=CreateFontW(-52,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+    font_=CreateFontW(-fontSize_,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
         OUT_TT_ONLY_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"ReiconFont");
     if (!font_) { error="无法创建键帽字体"; return false; }
     if (!window_.create(1,1,L"GSimmouse 当前按键",error)) return false;
@@ -36,7 +39,7 @@ bool KeyOverlay::update(const std::vector<Key>& keys, std::string& error) {
     struct Glyph { wchar_t ch; int x; int y; };
     std::vector<Glyph> glyphs;
     int x=18, y=12, width=0;
-    constexpr int rowHeight=66;
+    const int rowHeight=fontSize_+14;
     for (const Key& key : keys) {
         SIZE size{};
         if (!GetTextExtentPoint32W(measure.dc(),&key.glyph,1,&size)) {
@@ -64,9 +67,10 @@ bool KeyOverlay::update(const std::vector<Key>& keys, std::string& error) {
     for (int py=0; py<height; ++py) for (int px=0; px<width; ++px) {
         auto* p=pixels+(static_cast<std::size_t>(py)*width+px)*4;
         const unsigned coverage=std::max({p[0],p[1],p[2]});
-        const int cx=std::clamp(px,12,width-13), cy=std::clamp(py,12,height-13);
-        const bool inside=(px-cx)*(px-cx)+(py-cy)*(py-cy)<=144;
-        const unsigned bg=inside ? 186 : 0;
+        const int radius=std::max(8,fontSize_/4);
+        const int cx=std::clamp(px,radius,width-radius-1), cy=std::clamp(py,radius,height-radius-1);
+        const bool inside=(px-cx)*(px-cx)+(py-cy)*(py-cy)<=radius*radius;
+        const unsigned bg=inside ? static_cast<unsigned>(std::lround(backgroundOpacity_*255.0)) : 0;
         const unsigned alpha=coverage+bg*(255-coverage)/255;
         const unsigned color=coverage*242/255+24*bg*(255-coverage)/(255*255);
         p[0]=p[1]=p[2]=static_cast<std::uint8_t>(color);

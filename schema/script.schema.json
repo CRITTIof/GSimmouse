@@ -107,6 +107,9 @@
             "showKeys": {
               "$ref": "#/$defs/options/properties/showKeys"
             },
+            "keyOverlay": {
+              "$ref": "#/$defs/options/properties/keyOverlay"
+            },
             "autoMouse": {
               "$ref": "#/$defs/autoMouse"
             },
@@ -234,6 +237,7 @@
         "edgeWidth": { "type": "integer", "minimum": 1, "maximum": 128, "default": 20 },
         "topHeight": { "type": "integer", "minimum": 24, "maximum": 160, "default": 48 },
         "fontSize": { "type": "integer", "minimum": 8, "maximum": 72, "default": 18 }
+        ,"width": { "type": "integer", "minimum": 1, "maximum": 128, "default": 24, "description": "四边统一色条宽度" }
       }
     },
     "options": {
@@ -382,6 +386,13 @@
           "description": "CDP 后端连接的本地调试端口（浏览器需以 --remote-debugging-port 启动）"
         },
         "showKeys": { "type": "boolean", "default": true, "description": "显示当前模拟按键；--no-render 同时关闭此窗口" },
+        "keyOverlay": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "fontSize": { "type": "integer", "minimum": 12, "maximum": 128, "default": 52 },
+            "backgroundOpacity": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.73 }
+          }
+        },
         "keyboardWindow": { "type": "string", "minLength": 1, "maxLength": 200, "description": "wm/uia 键盘接收窗口标题片段；省略时使用虚拟光标命中窗口内的焦点控件" },
         "cdpUrl": {
           "type": "string",

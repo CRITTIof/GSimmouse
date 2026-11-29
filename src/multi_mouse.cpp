@@ -328,7 +328,8 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
     KeyOverlay keyOverlay;
     AutomationNotice automationNotice;
     showKeys=showKeys && options.render;
-    if (showKeys && !keyOverlay.initialize(error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
+    if (showKeys && !keyOverlay.initialize(script.options.keyOverlay.fontSize,
+                                           script.options.keyOverlay.backgroundOpacity, error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
     const auto& notice = script.options.automationNotice;
     const unsigned noticeColor = (static_cast<unsigned>(notice.color.r) << 16) |
                                  (static_cast<unsigned>(notice.color.g) << 8) |

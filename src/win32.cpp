@@ -317,7 +317,7 @@ bool AutomationNotice::create(const ScreenMetrics& screen, bool enabled,
     text_ = text;
     color_ = color;
     opacity_ = std::clamp(opacity, 0.0, 1.0);
-    edgeWidth_ = std::max(1, edgeWidth);
+    width_ = std::max(1, edgeWidth);
     topHeight_ = std::max(24, topHeight);
     fontSize_ = std::max(8, fontSize);
     screen_ = screen;
@@ -335,16 +335,16 @@ bool AutomationNotice::present(const ScreenMetrics& screen) {
     const unsigned char g = static_cast<unsigned char>((color_ >> 8) & 0xFFu);
     const unsigned char b = static_cast<unsigned char>(color_ & 0xFFu);
     for (int y = 0; y < screen.height; ++y) for (int x = 0; x < screen.width; ++x) {
-        const double top = y < topHeight_ ? 1.0 - static_cast<double>(y) / topHeight_ : 0.0;
-        const double bottom = y >= screen.height - topHeight_
-                                  ? static_cast<double>(y - (screen.height - topHeight_)) / topHeight_
-                                  : 0.0;
-        const double left = x < edgeWidth_ ? 1.0 - static_cast<double>(x) / edgeWidth_ : 0.0;
-        const double right = x >= screen.width - edgeWidth_
-                                 ? static_cast<double>(x - (screen.width - edgeWidth_)) / edgeWidth_
-                                 : 0.0;
+        const double vertical = std::max(
+            y < width_ ? 1.0 - static_cast<double>(y) / width_ : 0.0,
+            y >= screen.height - width_ ? static_cast<double>(y - (screen.height - width_)) / width_ : 0.0);
+        const double horizontal = std::max(
+            x < width_ ? 1.0 - static_cast<double>(x) / width_ : 0.0,
+            x >= screen.width - width_ ? static_cast<double>(x - (screen.width - width_)) / width_ : 0.0);
+        // 四角使用乘法叠加，避免横条和竖条交界处出现硬切换。
+        const double edge = 1.0 - (1.0 - vertical) * (1.0 - horizontal);
         const unsigned char alpha = static_cast<unsigned char>(std::clamp(
-            std::lround(std::max({top, bottom, left, right}) * opacity_ * 255.0), 0L, 255L));
+            std::lround(edge * opacity_ * 255.0), 0L, 255L));
         auto* p = pixels + (static_cast<std::size_t>(y) * screen.width + x) * 4;
         // 先写未预乘颜色，文字绘制完成后统一转换为预乘 BGRA。
         p[0] = b; p[1] = g; p[2] = r;
