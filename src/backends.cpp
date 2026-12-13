@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <thread>
 #include <vector>
 
@@ -73,12 +74,6 @@ UINT upMessage(MouseButton button) {
     return kWmLButtonUp;
 }
 
-std::wstring classNameOf(HWND hwnd) {
-    wchar_t buffer[256] = {};
-    GetClassNameW(hwnd, buffer, 255);
-    return buffer;
-}
-
 bool tokenElevated(HANDLE process) {
     HANDLE token = nullptr;
     if (!OpenProcessToken(process, TOKEN_QUERY, &token)) {
@@ -92,19 +87,58 @@ bool tokenElevated(HANDLE process) {
     return ok && elevation.TokenIsElevated != 0;
 }
 
-bool targetHigherPrivilege(HWND hwnd) {
+// 当前进程是否提权：每个进程只查一次。
+bool currentProcessElevated() {
+    static const bool elevated = tokenElevated(GetCurrentProcess());
+    return elevated;
+}
+
+// 每个输入事件原本都要 GetClassNameW + OpenProcess + OpenProcessToken + 两次
+// GetTokenInformation，鼠标移动时每秒上千次。这里按 (hwnd, pid) 缓存分类结果，
+// 窗口句柄被回收给同一进程内的新窗口时才会读到过期值（后果只是错误提示可能不精确）。
+struct TargetClassification {
+    HWND hwnd = nullptr;
+    DWORD processId = 0;
+    bool chrome = false;
+    bool higherPrivilege = false;
+};
+
+constexpr std::size_t kTargetCacheSize = 32;
+TargetClassification g_targetCache[kTargetCacheSize];
+std::size_t g_targetCacheCursor = 0;
+
+bool targetCacheEnabled() {
+    static const bool enabled = GetEnvironmentVariableW(L"GSIM_NOCACHE", nullptr, 0) == 0;
+    return enabled;
+}
+
+void classifyTarget(HWND hwnd, bool& chrome, bool& higherPrivilege) {
     DWORD processId = 0;
     GetWindowThreadProcessId(hwnd, &processId);
-    if (processId == 0) {
-        return false;
+    for (const TargetClassification& entry : g_targetCache) {
+        if (!targetCacheEnabled()) break;
+        if (entry.hwnd == hwnd && entry.processId == processId) {
+            chrome = entry.chrome;
+            higherPrivilege = entry.higherPrivilege;
+            return;
+        }
     }
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
-    if (process == nullptr) {
-        return false;
+    wchar_t className[256] = {};
+    GetClassNameW(hwnd, className, 255);
+    chrome = std::wcsncmp(className, L"Chrome_WidgetWin", 16) == 0;
+    higherPrivilege = false;
+    if (processId != 0 && !currentProcessElevated()) {
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+        if (process != nullptr) {
+            higherPrivilege = tokenElevated(process);
+            CloseHandle(process);
+        }
     }
-    const bool target = tokenElevated(process);
-    CloseHandle(process);
-    return target && !tokenElevated(GetCurrentProcess());
+    if (targetCacheEnabled()) {
+        g_targetCache[g_targetCacheCursor % kTargetCacheSize] =
+            TargetClassification{hwnd, processId, chrome, higherPrivilege};
+        ++g_targetCacheCursor;
+    }
 }
 
 std::string jsonEscape(const std::string& text) {
@@ -148,18 +182,6 @@ BackendFailureKind classifyBackendError(const std::string& error) {
         error.find("元素") != std::string::npos || error.find("页面") != std::string::npos)
         return BackendFailureKind::TargetUnavailable;
     return BackendFailureKind::Transport;
-}
-
-const char* backendFailureKindName(BackendFailureKind kind) {
-    switch (kind) {
-        case BackendFailureKind::None: return "none";
-        case BackendFailureKind::TargetUnavailable: return "target_unavailable";
-        case BackendFailureKind::PermissionDenied: return "permission_denied";
-        case BackendFailureKind::Unsupported: return "unsupported";
-        case BackendFailureKind::Transport: return "transport";
-        case BackendFailureKind::PossiblySent: return "possibly_sent";
-    }
-    return "transport";
 }
 
 void WmBackend::excludeWindow(HWND hwnd) {
@@ -245,10 +267,20 @@ bool WmBackend::keyDown(const Key& key, int x, int y, std::string& error) {
     }
     const HWND root = GetAncestor(hwnd, GA_ROOT);
     if (excluded_.count(hwnd) || excluded_.count(root) || !IsWindowVisible(hwnd) ||
-        !IsWindowEnabled(hwnd) || IsIconic(root) || targetHigherPrivilege(hwnd)) {
+        !IsWindowEnabled(hwnd) || IsIconic(root)) {
         error = "键盘接收窗口不可用、为覆盖层或权限不足"; return false;
     }
-    if (classNameOf(root).rfind(L"Chrome_WidgetWin",0)==0) {
+    bool chromeTarget = false;
+    bool higherPrivilege = false;
+    classifyTarget(hwnd, chromeTarget, higherPrivilege);
+    bool rootChrome = false;
+    bool rootHigherPrivilege = false;
+    classifyTarget(root, rootChrome, rootHigherPrivilege);
+    chromeTarget = rootChrome;
+    if (higherPrivilege) {
+        error = "键盘接收窗口不可用、为覆盖层或权限不足"; return false;
+    }
+    if (chromeTarget) {
         error = "Chromium 键盘输入请使用 cdp 后端"; return false;
     }
     bool alt = key.modifier == 1;
@@ -265,10 +297,13 @@ bool WmBackend::keyDown(const Key& key, int x, int y, std::string& error) {
     DWORD process=0;
     const DWORD thread=GetWindowThreadProcessId(hwnd,&process);
     const bool system=(alt && !control) || key.vk==VK_F10;
-    keyTargets_.emplace(key.code, KeyDestination{hwnd,thread,process,system});
     const LPARAM flags = 1 | (static_cast<LPARAM>(key.scan)<<16) |
         (key.extended ? (1LL<<24) : 0) | (alt && system && key.modifier!=1 ? (1LL<<29) : 0);
-    return post(hwnd,system ? WM_SYSKEYDOWN : WM_KEYDOWN,key.vk,flags,error);
+    // 与 keyUp 的"成功才改状态"保持一致：先投递按键消息，成功后才登记 keyTargets_。
+    // 失败时保持"未按下"，重复按下不会被误判为已按下，keyUp 也不会补发从未 down 过的 up。
+    if (!post(hwnd,system ? WM_SYSKEYDOWN : WM_KEYDOWN,key.vk,flags,error)) return false;
+    keyTargets_.emplace(key.code, KeyDestination{hwnd,thread,process,system});
+    return true;
 }
 
 bool WmBackend::keyUp(const Key& key, std::string& error) {
@@ -325,12 +360,14 @@ bool WmBackend::resolve(int x, int y, HWND& hwnd, std::string& error) {
         error = "目标窗口处于禁用状态";
         return false;
     }
-    const std::wstring className = classNameOf(hwnd);
-    if (className.rfind(L"Chrome_WidgetWin", 0) == 0) {
+    bool chromeTarget = false;
+    bool higherPrivilege = false;
+    classifyTarget(hwnd, chromeTarget, higherPrivilege);
+    if (chromeTarget) {
         error = "Chromium 内核不响应合成的鼠标消息；浏览器请使用 cdp 后端";
         return false;
     }
-    if (targetHigherPrivilege(hwnd)) {
+    if (higherPrivilege) {
         error = "目标以管理员权限运行，当前进程权限不足；请以相同权限启动";
         return false;
     }
@@ -342,7 +379,10 @@ bool WmBackend::post(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
     if (PostMessageW(hwnd, message, wparam, lparam) == 0) {
         const DWORD code = GetLastError();
         if (code == ERROR_ACCESS_DENIED) {
-            error = "PostMessage 被 UIPI 拦截（目标权限更高）";
+            wchar_t cls[64]{};
+            GetClassNameW(hwnd, cls, 64);
+            error = "PostMessage 被 UIPI 拦截（目标权限更高，hwnd=" + std::to_string((unsigned long long)hwnd) +
+                " class=" + wideToUtf8(cls) + "）";
         } else {
             error = "PostMessage 失败（错误码 " + std::to_string(code) + "）";
         }
@@ -355,6 +395,26 @@ bool WmBackend::move(int x, int y, unsigned buttons, std::string& error) {
     mouseX_=x; mouseY_=y;
     HWND hwnd = nullptr;
     if (!resolve(x, y, hwnd, error)) {
+        return false;
+    }
+    POINT client{x, y};
+    if (ScreenToClient(hwnd, &client) == 0) {
+        error = "ScreenToClient 失败";
+        return false;
+    }
+    return post(hwnd, kWmMouseMove, static_cast<WPARAM>(buttons),
+                makeLParam(client.x, client.y), error);
+}
+
+bool WmBackend::moveWindow(const std::string& title, int x, int y, unsigned buttons,
+                           std::string& error) {
+    HWND hwnd = findWindowByTitle(title);
+    if (hwnd == nullptr) {
+        error = "找不到标题包含 \"" + title + "\" 的窗口";
+        return false;
+    }
+    if (excluded_.count(hwnd) != 0) {
+        error = "目标窗口被 --exclude-window 排除";
         return false;
     }
     POINT client{x, y};
@@ -381,10 +441,15 @@ bool WmBackend::buttonDown(int x, int y, MouseButton button, bool multiClick,
     if (mouseButtons_ & keyState(button)) { error = "鼠标按钮已按下"; return false; }
     DWORD process=0;
     const DWORD thread=GetWindowThreadProcessId(hwnd,&process);
+    // down 消息的 wParam 必须带上本次按钮位，但内部状态只能在这条消息投递成功后提交：
+    // 否则 post 失败时 mouseButtons_/mouseTarget_ 会永久认为"已按下"，后续同类按下被误拒，
+    // 退出清理还会为一个从未发出的 down 补发 up。
+    const unsigned pressed = mouseButtons_ | static_cast<unsigned>(keyState(button));
+    if (!post(hwnd, downMessage(button, multiClick), static_cast<WPARAM>(pressed),
+              makeLParam(client.x, client.y), error)) return false;
     mouseTarget_=KeyDestination{hwnd,thread,process,false};
-    mouseButtons_ |= keyState(button);
-    return post(hwnd, downMessage(button, multiClick), static_cast<WPARAM>(mouseButtons_),
-                makeLParam(client.x, client.y), error);
+    mouseButtons_ = pressed;
+    return true;
 }
 
 bool WmBackend::buttonUp(int x, int y, MouseButton button, std::string& error) {
@@ -752,6 +817,8 @@ struct CdpBackend::Impl {
         return true;
     }
 
+    std::vector<char> receiveBuffer_;
+
     bool sendText(const std::string& text, std::string& error) {
         if (websocket == nullptr) {
             error = "CDP 连接已关闭";
@@ -773,7 +840,8 @@ struct CdpBackend::Impl {
             return false;
         }
         message.clear();
-        std::vector<char> buffer(64 * 1024);
+        if (receiveBuffer_.empty()) receiveBuffer_.resize(64 * 1024);
+        std::vector<char>& buffer = receiveBuffer_;
         while (true) {
             DWORD read = 0;
             WINHTTP_WEB_SOCKET_BUFFER_TYPE type = WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE;
@@ -962,13 +1030,18 @@ bool CdpBackend::scroll(int, int, int, int, std::string& error) {
     return false;
 }
 
+void CdpBackend::setTargetWaitMs(int milliseconds) {
+    targetWaitMs_ = std::clamp(milliseconds, 100, 30000);
+}
+
 bool CdpBackend::resolveTarget(const TargetSelector& target, PointI& point, std::string& detail) {
     if (!target.isWeb()) {
         detail = "CDP 后端只支持 selector 目标";
         return false;
     }
     const std::string expression = buildElementExpression(target.value);
-    for (int attempt = 0; attempt < 30; ++attempt) {
+    const int attempts = std::clamp(targetWaitMs_ / 100, 1, 300);
+    for (int attempt = 0; attempt < attempts; ++attempt) {
         gjson::Value result;
         std::string error;
         const std::string params = "{\"expression\":\"" + jsonEscape(expression) +

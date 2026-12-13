@@ -55,12 +55,20 @@ void InputArbiter::release(std::size_t mouse) {
 namespace {
 using Clock=std::chrono::steady_clock;
 
+bool envFlag(const wchar_t* name) {
+    return GetEnvironmentVariableW(name,nullptr,0)!=0;
+}
+
 struct CursorVisual {
     Canvas canvas;
     Renderer renderer;
     std::unique_ptr<LayeredWindow> overlay=std::make_unique<LayeredWindow>();
     std::optional<std::size_t> identity;
     std::optional<CursorPose> pose;
+    std::vector<const Ripple*> ripples;
+    // 合并呈现需要知道"上一次画在哪里"，才能把移动/消失留下的旧像素擦掉。
+    SceneBounds lastBounds{};
+    bool shown=false;
 };
 
 struct Track {
@@ -79,6 +87,7 @@ struct Track {
     long long presentCount=0;
     double waitMs=0;
     double waitStart=0;
+    bool pendingPresent=false;
     std::string resource;
     std::vector<Action> held;
     int x=0, y=0;
@@ -118,7 +127,8 @@ bool dispatch(Track& track, const Action& a, std::string& error) {
         })) track.held.push_back(a);
     bool ok=false;
     switch (a.kind) {
-        case ActionKind::Move: ok=backend.move(a.x,a.y,a.buttonsMask,error); break;
+        case ActionKind::Move: ok=a.window ? backend.moveWindow(*a.window,a.x,a.y,a.buttonsMask,error)
+                                            : backend.move(a.x,a.y,a.buttonsMask,error); break;
         case ActionKind::ButtonDown: ok=backend.buttonDown(a.x,a.y,a.button,a.multiClick,error); break;
         case ActionKind::ButtonUp: ok=backend.buttonUp(a.x,a.y,a.button,error); break;
         case ActionKind::KeyDown: ok=backend.keyDown(a.key,a.x,a.y,error); break;
@@ -134,39 +144,47 @@ bool dispatch(Track& track, const Action& a, std::string& error) {
     return ok;
 }
 
-bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
-          SceneBounds& bounds, std::string& error) {
-    const auto started=Clock::now();
+/// 计算本帧槽位与姿态的映射（identity 优先复用，其次填空槽）。
+bool planTrack(Track& track, double time, std::vector<std::optional<std::size_t>>& mapping,
+               std::string& error) {
     auto& poses=track.poseScratch;
     track.timeline.visualPosesAt(time,poses);
+    mapping.assign(track.visuals.size(),std::nullopt);
     if (poses.size()>track.visuals.size()) { error="鼠标动画窗口容量不足"; return false; }
     auto& assigned=track.assignedScratch;
     assigned.assign(poses.size(),0);
-    auto& mapping=track.mappingScratch;
-    mapping.resize(track.visuals.size());
-    std::fill(mapping.begin(),mapping.end(),std::nullopt);
     // 先保留同身份窗口，再给新姿态分配空闲窗口，防止渐变期间反复清空轨迹。
     for (std::size_t v=0;v<track.visuals.size();++v)
         for (std::size_t p=0;p<poses.size();++p) if (track.visuals[v]->identity==poses[p].identity) { mapping[v]=p; assigned[p]=true; break; }
     for (std::size_t v=0;v<track.visuals.size();++v) if (!mapping[v])
         for (std::size_t p=0;p<poses.size();++p) if (!assigned[p]) { mapping[v]=p; assigned[p]=true; break; }
+    return true;
+}
+
+bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
+          SceneBounds& bounds, std::string& error) {
+    const auto started=Clock::now();
+    if (!planTrack(track,time,track.mappingScratch,error)) return false;
+    const auto& poses=track.poseScratch;
     for (std::size_t v=0;v<track.visuals.size();++v) {
         auto& visual=*track.visuals[v];
-        if (!mapping[v]) {
-            if (present) ShowWindow(visual.overlay->hwnd(),SW_HIDE);
+        if (!track.mappingScratch[v]) {
+            if (present && visual.overlay && visual.overlay->hwnd()) ShowWindow(visual.overlay->hwnd(),SW_HIDE);
             visual.identity.reset();
             visual.pose.reset();
             continue;
         }
-        const auto& pose=poses[*mapping[v]];
-        if (visual.identity!=pose.identity) visual.renderer.resetTrail();
+        const auto& pose=poses[*track.mappingScratch[v]];
+        if (visual.identity!=pose.identity) { visual.renderer.resetTrail(); visual.ripples.clear(); }
         visual.identity=pose.identity;
         visual.pose=pose;
-        auto& ripples=track.rippleScratch;
-        ripples.clear();
-        if (pose.ripples) track.timeline.collectCursorRipples(pose.cursor,time,ripples);
-        if (!visual.renderer.render(visual.canvas.dc(),pose.frame,time,ripples,screen,bounds,error)) return false;
-        if (present && !visual.overlay->present(bounds.x,bounds.y,visual.renderer.canvasSize(),visual.renderer.canvasSize(),visual.canvas.bits())) {
+        visual.ripples.clear();
+        if (pose.ripples) track.timeline.collectCursorRipples(pose.cursor,time,visual.ripples);
+        // 有覆盖层时直接画进它的 DIB，提交时只上传本帧矩形，不再整幅拷贝。
+        const bool useOverlay = present && visual.overlay && visual.overlay->hwnd();
+        const HDC targetDc = useOverlay ? visual.overlay->dc() : visual.canvas.dc();
+        if (!visual.renderer.render(targetDc,pose.frame,time,visual.ripples,screen,bounds,error)) return false;
+        if (useOverlay && !visual.overlay->present(bounds.x,bounds.y,bounds.width,bounds.height)) {
             error="提交鼠标覆盖层失败（错误码 "+std::to_string(GetLastError())+"）"; return false;
         }
         if (present) ++track.presentCount;
@@ -177,14 +195,107 @@ bool draw(Track& track, double time, const ScreenMetrics& screen, bool present,
     return true;
 }
 
+/// 合并呈现：把所有可见光标画进同一块 DirectComposition 表面，一帧只提交一次。
+/// 每帧都重画全部光标（成本约 0.03ms/个），避免“擦掉某个光标后它要等下一帧才回来”的闪烁。
+/// 返回本帧是否真的做了提交。
+bool presentMerged(CompositionOverlay& compositor, std::vector<std::unique_ptr<Track>>& tracks,
+                   const ScreenMetrics& screen, std::vector<SceneBounds>& erase, bool force, bool due,
+                   long long& frames, double& totalMs, std::string& error) {
+    frames=0;
+    totalMs=0.0;
+    if (!force && !due) return true;  // 未到节拍且没有动作：不提交，省掉整帧合成
+    const auto started=Clock::now();
+    struct Paint {
+        CursorVisual* visual;
+        const CursorPose* pose;
+        double time;
+        SceneBounds bounds;
+    };
+    std::vector<Paint> paints;
+    std::vector<CursorVisual*> clears;
+    RECT dirty{INT_MAX,INT_MAX,INT_MIN,INT_MIN};
+    auto include=[&](const SceneBounds& b) {
+        const LONG left=static_cast<LONG>(b.x-screen.x);
+        const LONG top=static_cast<LONG>(b.y-screen.y);
+        const LONG right=left+static_cast<LONG>(b.width);
+        const LONG bottom=top+static_cast<LONG>(b.height);
+        if (right<=0 || bottom<=0 || left>=compositor.width() || top>=compositor.height()) return;
+        dirty.left=std::min(dirty.left,left);
+        dirty.top=std::min(dirty.top,top);
+        dirty.right=std::max(dirty.right,right);
+        dirty.bottom=std::max(dirty.bottom,bottom);
+    };
+    for (std::size_t i=0;i<tracks.size();++i) {
+        auto& track=*tracks[i];
+        if (track.finished) continue;
+        if (!planTrack(track,track.time,track.mappingScratch,error)) return false;
+        const auto& poses=track.poseScratch;
+        for (std::size_t v=0;v<track.visuals.size();++v) {
+            auto& visual=*track.visuals[v];
+            if (!track.mappingScratch[v]) {
+                if (visual.shown) { clears.push_back(&visual); include(visual.lastBounds); }
+                visual.shown=false;
+                visual.identity.reset();
+                visual.pose.reset();
+                continue;
+            }
+            const auto& pose=poses[*track.mappingScratch[v]];
+            if (visual.identity!=pose.identity) { visual.renderer.resetTrail(); visual.ripples.clear(); }
+            visual.identity=pose.identity;
+            visual.pose=pose;
+            visual.ripples.clear();
+            if (pose.ripples) track.timeline.collectCursorRipples(pose.cursor,track.time,visual.ripples);
+            visual.renderer.beginFrame(pose.frame,track.time);
+            const SceneBounds bounds=visual.renderer.planBounds(pose.frame,visual.ripples,screen);
+            if (visual.shown) include(visual.lastBounds);
+            include(bounds);
+            paints.push_back(Paint{&visual,&pose,track.time,bounds});
+        }
+        track.lastRenderMs=track.time;
+        track.pendingPresent=false;
+        ++track.presentCount;
+    }
+    for (const SceneBounds& b : erase) include(b);
+    if (paints.empty() && clears.empty() && erase.empty()) return true;
+    const RECT full{0, 0, static_cast<LONG>(compositor.width()), static_cast<LONG>(compositor.height())};
+    if (!compositor.beginFrame(full, error)) return false;
+    // 每次提交把整面清成透明再重画所有可见光标：不依赖各光标包围盒的准确度，
+    // 从根上消除“放大更新区域后暴露的旧像素”这类残留与碎片鬼影。
+    compositor.clearRect(full);
+    for (auto& item : paints) {
+        if (!item.visual->renderer.paint(compositor.target(),compositor.originX(),compositor.originY(),
+                                         item.pose->frame,item.time,item.visual->ripples,error,true)) {
+            compositor.endFrame(error);
+            return false;
+        }
+        item.visual->lastBounds=item.bounds;
+        item.visual->shown=true;
+    }
+    if (!compositor.endFrame(error)) return false;
+    erase.clear();
+    clears.clear();
+    paints.clear();
+    for (auto& track : tracks) track->pendingPresent=false;
+    ++frames;
+    totalMs += std::chrono::duration<double,std::milli>(Clock::now()-started).count();
+    return true;
+}
+
 bool initializeVisuals(Track& track, const SvgPath& svg, const MultiMouseRunOptions& options,
-                       std::string& error, std::vector<std::unique_ptr<CursorVisual>>* reusable=nullptr) {
+                       bool composite, std::string& error,
+                       std::vector<std::unique_ptr<CursorVisual>>* reusable=nullptr) {
     std::size_t count=1;
     for (const auto& path : track.timeline.cursors()) count=std::max(count,path.slot+1);
     if (track.script->options.animations.enabled) count*=3;
     if (reusable) count=std::max(count,reusable->size());
     for (std::size_t slot=0;slot<count;++slot) {
         auto visual=std::make_unique<CursorVisual>();
+        if (composite) {
+            // 合并呈现：不建离屏位图，也不需要每光标一个分层窗口。
+            if (!visual->renderer.initializeForComposite(svg,track.script->options,error)) return false;
+            track.visuals.push_back(std::move(visual));
+            continue;
+        }
         if (!visual->renderer.initialize(svg,track.script->options,error) ||
             !visual->canvas.create(visual->renderer.canvasSize(),visual->renderer.canvasSize(),error)) return false;
         visual->renderer.attachCanvas(visual->canvas.dc(),visual->canvas.bits());
@@ -245,6 +356,16 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
     std::string error;
     SvgPath svg;
     if (!parseSvgPath(svgData,svg,error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
+    // 合并呈现（DirectComposition）必须在准备 Track 之前确定：它决定光标是否建分层窗口。
+    const bool compositeWanted = options.render && !options.dryRun && options.snapshot.empty() &&
+                                 !envFlag(L"GSIM_NO_DCOMP");
+    CompositionOverlay compositor;
+    bool merged=false;
+    if (compositeWanted) {
+        std::string compError;
+        if (compositor.create(screen.width,screen.height,L"GSimmouse 光标合成层",compError)) merged=true;
+        else std::fprintf(stderr,"警告：DirectComposition 合成层不可用，回退为每光标一个分层窗口：%s\n",compError.c_str());
+    }
     std::vector<std::unique_ptr<Track>> tracks;
     double duration=0;
     bool showKeys=false;
@@ -292,7 +413,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
                 std::printf("  步骤 %d 执行鼠标：%s#%zu\n",span.index+1,mouse.id.c_str(),span.cursorId);
         }
         if (!options.dryRun && options.snapshot.empty() && options.render &&
-            !initializeVisuals(*track,svg,options,error,reusable)) {
+            !initializeVisuals(*track,svg,options,merged,error,reusable)) {
             std::fprintf(stderr,"错误：%s\n",error.c_str()); prepareResult=4; return nullptr;
         }
         return track;
@@ -320,7 +441,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
         for (auto& track : tracks) {
             const double at=duration*0.5-track->launchMs;
             if (swarm && (at<0 || at>=track->timeline.visualDurationMs())) continue;
-            if (!initializeVisuals(*track,svg,options,error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
+            if (!initializeVisuals(*track,svg,options,false,error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
         }
         if (!snapshot(tracks,screen,options.snapshot,duration,error)) { std::fprintf(stderr,"错误：%s\n",error.c_str()); return 4; }
         std::printf("== 多鼠标快照已写入：%s\n",options.snapshot.c_str()); return 0;
@@ -343,6 +464,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
         for (auto& track : tracks) if (track->backend) {
             for (const auto& other : tracks) for (const auto& visual : other->visuals)
                 if (visual->overlay && visual->overlay->hwnd()) track->backend->excludeWindow(visual->overlay->hwnd());
+            if (compositor.hwnd()) track->backend->excludeWindow(compositor.hwnd());
             track->backend->excludeWindow(keyOverlay.hwnd());
             track->backend->excludeWindow(automationNotice.hwnd());
         }
@@ -358,10 +480,15 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
     };
     InputArbiter arbiter;
     const auto start=Clock::now();
+    PreciseTimer timer;
     auto previous=start, lastActivity=start-std::chrono::seconds(10);
     unsigned lastTick=lastInputTick();
     double activeTime=0;
     bool automationNoticePresented=false;
+    long long mergedFrames=0;
+    std::vector<SceneBounds> mergedErase;
+    double mergedMs=0;
+    double mergedLastPresentMs=-1.0e9;
     int result=0;
     while (true) {
         const auto now=Clock::now();
@@ -373,7 +500,7 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
         if (newInput) { lastTick=tick; lastActivity=now; }
         if (newInput && script.options.userActivity==UserActivityPolicy::Cancel) { result=130; break; }
         if (script.options.userActivity==UserActivityPolicy::Pause && now-lastActivity<std::chrono::milliseconds(500)) {
-            pumpMessages(); std::this_thread::sleep_for(std::chrono::milliseconds(8)); continue;
+            pumpMessages(); timer.sleepMs(8.0); continue;
         }
         activeTime+=delta;
         for (auto& track : tracks) if (!track->finished && !track->waiting) track->time+=delta;
@@ -418,8 +545,11 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
             if (track.waiting) std::printf("== 鼠标 %s 恢复\n",track.script->id.c_str());
             track.waiting=false;
             if (options.render) {
-                SceneBounds bounds;
-                if (!draw(track,action.atMs,screen,true,bounds,error)) { result=3; break; }
+                if (merged) track.pendingPresent=true;
+                else {
+                    SceneBounds bounds;
+                    if (!draw(track,action.atMs,screen,true,bounds,error)) { result=3; break; }
+                }
             }
             if (!dispatch(track,action,error) || (isKey(action) && !updateKeys())) {
                 error="鼠标 "+track.script->id+" 步骤 "+std::to_string(action.stepIndex+1)+"："+error; result=3; break;
@@ -436,26 +566,51 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
             if (track->finished) continue;
             const double end=track->timeline.visualDurationMs()+(swarm ? 0 : 250);
             const bool complete=track->next==track->timeline.actions().size() && track->held.empty() && track->time>=end;
-            if (complete && swarm) {
+            if (complete) {
+                // 轨道结束或复用：把旧光标和轨迹的矩形记下来交给合成层，与下一帧的绘制一起提交。
                 arbiter.release(i);
-                if (pending<jobs.size()) {
+                if (merged && options.render) {
+                    for (auto& visual : track->visuals) if (visual->shown) mergedErase.push_back(visual->lastBounds);
+                }
+                if (swarm && pending<jobs.size()) {
                     auto next=prepare(pending++,&track->visuals);
                     prepared=true;
                     if (!next) { result=prepareResult; break; }
                     track=std::move(next);
                     excludeOverlays();
-                    done=false;
                 } else {
                     track->finished=true;
                     for (auto& visual : track->visuals) if (visual->overlay) ShowWindow(visual->overlay->hwnd(),SW_HIDE);
                 }
+                done=false;
                 continue;
             }
-            done=done && complete;
-            if (options.render && (track->time-track->lastRenderMs>=1000.0/60.0)) {
+            done=false;
+            if (!merged && options.render &&
+                (track->pendingPresent || track->time-track->lastRenderMs>=1000.0/60.0)) {
                 SceneBounds bounds;
                 if (!draw(*track,track->time,screen,true,bounds,error)) { result=3; break; }
+                track->pendingPresent=false;
             }
+        }
+        double presentCadenceMs=1000.0/60.0;
+        if (merged && options.render) {
+            // 活动光标超过 8 个时把整屏节拍降到 30fps：所有光标仍在同一帧里一起重画，
+            // 不做“这一帧画一半、下一帧画另一半”，否则被跳过的光标会留下空洞和闪烁。
+            std::size_t activeVisuals=0;
+            for (const auto& track : tracks) for (const auto& visual : track->visuals)
+                if (visual->identity) ++activeVisuals;
+            const bool stagger = !envFlag(L"GSIM_NO_STAGGER") && activeVisuals>8;
+            presentCadenceMs = stagger ? 1000.0/30.0 : 1000.0/60.0;
+            bool force=!mergedErase.empty();
+            for (const auto& track : tracks) force = force || (!track->finished && track->pendingPresent);
+            const bool due=activeTime-mergedLastPresentMs>=presentCadenceMs;
+            long long frames=0;
+            double totalMs=0;
+            if (!presentMerged(compositor,tracks,screen,mergedErase,force,due,frames,totalMs,error)) { result=3; break; }
+            mergedFrames+=frames;
+            mergedMs+=totalMs;
+            if (frames) mergedLastPresentMs=activeTime;
         }
         if (options.render && !automationNoticePresented && !automationNotice.present(screen)) { result=4; error="提交自动化提示层失败"; break; }
         automationNoticePresented = automationNoticePresented || options.render;
@@ -470,22 +625,33 @@ int runMultiMouse(const Script& script, const MultiMouseRunOptions& options,
                 nextDueMs=std::min(nextDueMs, std::max(0.5,
                     track->timeline.actions()[track->next].atMs-track->time));
             }
-            const double sinceRender = track->time - track->lastRenderMs;
-            nextDueMs=std::min(nextDueMs, std::max(0.5,16.7-sinceRender));
+            if (merged) {
+                nextDueMs=std::min(nextDueMs, std::max(0.5,presentCadenceMs-(activeTime-mergedLastPresentMs)));
+            } else {
+                const double sinceRender = track->time - track->lastRenderMs;
+                nextDueMs=std::min(nextDueMs, std::max(0.5,16.7-sinceRender));
+            }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(
-            static_cast<long long>(std::clamp(nextDueMs,1.0,8.0))));
+        timer.sleepMs(std::clamp(nextDueMs,1.0,8.0));
     }
     if (result==3) std::fprintf(stderr,"错误：%s\n",error.c_str());
     for (auto it=tracks.rbegin();it!=tracks.rend();++it) if (!(*it)->release() && result==0) result=3;
     if (showKeys) keyOverlay.update({},error);
     automationNotice.hide();
+    compositor.hide();
     if (result==130) std::puts("已取消，已尝试释放各鼠标持有的输入。");
     else if (!result) std::printf("== 完成：%zu 只鼠标\n",jobs.size());
     if (options.profile) {
         long long renders=0,presents=0; double renderMs=0,waitMs=0;
         for (const auto& track : tracks) { renders+=track->renderCount; presents+=track->presentCount; renderMs+=track->renderMs; waitMs+=track->waitMs; }
+        if (merged) presents=mergedFrames;
         std::printf("== 性能：轨道=%zu 绘制=%lld 提交=%lld 绘制耗时=%.1fms 输入等待=%.1fms\n",tracks.size(),renders,presents,renderMs,waitMs);
+        if (merged) {
+            long long brushBuilds=0;
+            for (const auto& track : tracks) for (const auto& visual : track->visuals) brushBuilds+=visual->renderer.brushBuilds();
+            std::printf("== 合成：合并模式 帧=%lld 平均=%.3fms 重建画刷=%lld\n",
+                        mergedFrames, mergedFrames? mergedMs/mergedFrames : 0.0, brushBuilds);
+        }
     }
     return result;
 }

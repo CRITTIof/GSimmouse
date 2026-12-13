@@ -82,14 +82,14 @@ if (-not (Test-Path $vcvars)) {
 
 # 3. 编译。
 $runtime = if ($DynamicCrt) { '/MD' } else { '/MT' }
-$sources = @('src\main.cpp', 'src\render.cpp', 'src\timeline.cpp', 'src\win32.cpp', 'src\script.cpp', 'src\colors.cpp', 'src\schema.cpp', 'src\backends.cpp', 'src\keyboard.cpp', 'src\key_overlay.cpp', 'src\multi_mouse.cpp')
+$sources = @('src\main.cpp', 'src\render.cpp', 'src\timeline.cpp', 'src\win32.cpp', 'src\script.cpp', 'src\colors.cpp', 'src\schema.cpp', 'src\backends.cpp', 'src\keyboard.cpp', 'src\key_overlay.cpp', 'src\multi_mouse.cpp', 'src\live.cpp', 'src\trace.cpp', 'src\expr.cpp')
 $flags = @(
     '/nologo', '/std:c++20', '/EHsc', '/utf-8', '/W4', '/O2', $runtime,
     '/DNDEBUG', '/DNOMINMAX', '/DUNICODE', '/D_UNICODE',
     '/Ibuild', '/Fo:build\'
 )
 $link = @(
-    '/link', 'd2d1.lib', 'user32.lib', 'gdi32.lib', 'ole32.lib', 'oleaut32.lib', 'advapi32.lib', 'winhttp.lib',
+    '/link', 'd2d1.lib', 'user32.lib', 'gdi32.lib', 'ole32.lib', 'oleaut32.lib', 'advapi32.lib', 'winhttp.lib', 'winmm.lib', 'windowscodecs.lib', 'd3d11.lib', 'dxgi.lib', 'dcomp.lib',
     '/OPT:REF', '/OPT:ICF', '/INCREMENTAL:NO',
     "/OUT:$build\gsim-cpp.exe"
 )

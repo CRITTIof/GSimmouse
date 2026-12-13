@@ -1,0 +1,26 @@
+{
+  "$schema": "../schema/script.schema.json",
+  "version": 1,
+  "name": "轨迹：函数图像",
+  "description": "正弦、对数、心形参数曲线与极坐标玫瑰线，y 轴向上、按需自动缩放到 480x320",
+  "options": { "speed": 1.0, "trail": true },
+  "steps": [
+    {
+      "action": "trace", "type": "function", "form": "yOfX", "expr": "sin(x) * 2",
+      "xMin": -6.283, "xMax": 6.283, "fit": true, "duration": 1200, "label": "y = 2 sin(x)"
+    },
+    {
+      "action": "trace", "type": "function", "form": "yOfX", "expr": "ln(x)",
+      "xMin": 0.2, "xMax": 6, "fit": true, "duration": 800, "label": "y = ln(x)"
+    },
+    {
+      "action": "trace", "type": "function", "form": "parametric",
+      "xExpr": "16*sin(t)^3", "yExpr": "13*cos(t) - 5*cos(2*t) - 2*cos(3*t) - cos(4*t)",
+      "tMin": 0, "tMax": 6.2832, "fit": true, "duration": 1600, "label": "心形线"
+    },
+    {
+      "action": "trace", "type": "function", "form": "polar", "rExpr": "120*cos(4*theta)",
+      "thetaMin": 0, "thetaMax": 6.2832, "angleUnit": "radians", "fit": true, "duration": 1400, "label": "四瓣玫瑰"
+    }
+  ]
+}

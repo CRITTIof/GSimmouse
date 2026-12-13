@@ -67,6 +67,8 @@ const gjson::Value* get(const gjson::Value& object, const char* key) {
     return object.find(key);
 }
 
+/// 读取可选数值：非有限值（如 1e999）已在 gjson::Parser 解析阶段被拒绝（见 src/json.h parseNumber），
+/// 这里只区分类型与缺省；需要上下界的字段必须走 numberInRange，不要用本函数兜底。
 double numberOr(const gjson::Value& object, const char* key, double fallback) {
     const gjson::Value* value = get(object, key);
     return value != nullptr && value->kind == gjson::Value::Kind::Number ? value->number : fallback;
@@ -80,6 +82,93 @@ bool booleanOr(const gjson::Value& object, const char* key, bool fallback) {
 std::string stringOr(const gjson::Value& object, const char* key, const std::string& fallback) {
     const gjson::Value* value = get(object, key);
     return value != nullptr && value->kind == gjson::Value::Kind::String ? value->text : fallback;
+}
+
+// P1-9：坐标与时长必须带上下界，否则 1e10 这类数值能通过 floor(n)==n 的类型校验，
+// 再在 static_cast<int> 处窄化为未定义行为。上界依据：虚拟屏幕物理坐标不可能超过 ±100000；
+// 单步时长沿用 schema 的 60 秒上限，等待沿用 10 分钟上限。改动必须与 schema 同步。
+constexpr int kCoordinateLimit = 100000;
+constexpr int kScrollWheelLimit = 100;  // 与 schema scrollStep 的 dx/dy 上限（格）一致。
+constexpr double kMaxStepDurationMs = 60000.0;
+constexpr double kMaxWaitMs = 600000.0;
+constexpr double kMaxColorSeed = 4294967295.0;
+
+/// 统一的越界错误文案：字段 + 允许范围 + 实际值，保证错误可定位。
+bool rangeError(const std::string& field, double value, double minimum, double maximum, std::string& error) {
+    std::ostringstream stream;
+    stream << field << " 超出允许范围 [" << minimum << ", " << maximum << "]，实际值 " << value;
+    error = stream.str();
+    return false;
+}
+
+/// 校验一个已确认存在的数值节点；非数字或越界都拒绝（不静默 clamp）。
+bool numberInRange(const gjson::Value& value, const std::string& field, double minimum, double maximum,
+                   double& out, std::string& error) {
+    if (value.kind != gjson::Value::Kind::Number) {
+        error = field + " 必须是数字";
+        return false;
+    }
+    if (!std::isfinite(value.number) || value.number < minimum || value.number > maximum) {
+        return rangeError(field, value.number, minimum, maximum, error);
+    }
+    out = value.number;
+    return true;
+}
+
+/// 读取对象中的可选数值：缺失或类型不符时保留 fallback（与 numberOr 行为一致），存在则必须落在范围内。
+bool numberInRange(const gjson::Value& object, const char* key, const std::string& field, double minimum,
+                   double maximum, double fallback, double& out, std::string& error) {
+    const gjson::Value* value = get(object, key);
+    if (value == nullptr || value->kind != gjson::Value::Kind::Number) {
+        out = fallback;
+        return true;
+    }
+    return numberInRange(*value, field, minimum, maximum, out, error);
+}
+
+/// 整数型字段不得带小数：Schema 的 integer 已拒绝 1.5，但解析层同样要兜底，
+/// 否则绕过 Schema 直接调用 parseScript 的入口会把 1.5 静默截断成 1。
+bool requireIntegral(double value, const std::string& field, std::string& error) {
+    if (std::floor(value) != value) {
+        error = field + " 必须是整数";
+        return false;
+    }
+    return true;
+}
+
+/// 读取带上下界的整数：先按 double 校验，再安全收窄为 int，避免越界窄化 UB。
+bool intInRange(const gjson::Value& object, const char* key, const std::string& field, int minimum, int maximum,
+                int fallback, int& out, std::string& error) {
+    double value = 0.0;
+    if (!numberInRange(object, key, field, static_cast<double>(minimum), static_cast<double>(maximum),
+                       static_cast<double>(fallback), value, error)) {
+        return false;
+    }
+    if (!requireIntegral(value, field, error)) {
+        return false;
+    }
+    out = static_cast<int>(value);
+    return true;
+}
+
+/// 读取 [x, y] 形式的整数坐标点，两个分量都必须落在 ±kCoordinateLimit 内。
+bool pointInRange(const gjson::Value& value, const std::string& field, PointI& out, std::string& error) {
+    if (value.kind != gjson::Value::Kind::Array || value.items.size() != 2) {
+        error = field + " 必须是 [x, y] 数组";
+        return false;
+    }
+    double x = 0.0;
+    double y = 0.0;
+    if (!numberInRange(value.items[0], field + "[0]", -kCoordinateLimit, kCoordinateLimit, x, error) ||
+        !numberInRange(value.items[1], field + "[1]", -kCoordinateLimit, kCoordinateLimit, y, error)) {
+        return false;
+    }
+    if (!requireIntegral(x, field + "[0]", error) || !requireIntegral(y, field + "[1]", error)) {
+        return false;
+    }
+    out.x = static_cast<int>(x);
+    out.y = static_cast<int>(y);
+    return true;
 }
 
 bool parsePreset(const std::string& name, EasingPreset& out) {
@@ -511,9 +600,573 @@ bool parseColor(const std::string& text, Rgba& out) {
     return true;
 }
 
+/// 解析单个 step 节点；批量脚本与实时模式共用同一套取值规则。
+bool parsePointPair(const gjson::Value& node, const char* key, PointD& out, std::string& error) {
+    const gjson::Value* value = node.find(key);
+    if (value == nullptr) {
+        return true;
+    }
+    if (value->kind == gjson::Value::Kind::Array && value->items.size() == 2) {
+        out.x = value->items[0].number;
+        out.y = value->items[1].number;
+        return true;
+    }
+    if (value->kind == gjson::Value::Kind::Object) {
+        out.x = numberOr(*value, "x", out.x);
+        out.y = numberOr(*value, "y", out.y);
+        return true;
+    }
+    error = std::string(key) + " 必须是 [x, y] 或 {x, y}";
+    return false;
+}
+
+bool parseTraceSpec(const gjson::Value& node, const Options& options, TraceSpec& spec,
+                    std::string& error) {
+    spec = TraceSpec{};
+    const std::string type = stringOr(node, "type", "circle");
+    if (type == "points") {
+        spec.type = TraceSpec::Type::Points;
+    } else if (type == "bezier") {
+        spec.type = TraceSpec::Type::Bezier;
+    } else if (type == "quadratic") {
+        spec.type = TraceSpec::Type::Quadratic;
+    } else if (type == "circle") {
+        spec.type = TraceSpec::Type::Circle;
+    } else if (type == "ellipse") {
+        spec.type = TraceSpec::Type::Ellipse;
+    } else if (type == "arc") {
+        spec.type = TraceSpec::Type::Arc;
+    } else if (type == "wave") {
+        spec.type = TraceSpec::Type::Wave;
+    } else if (type == "spiral") {
+        spec.type = TraceSpec::Type::Spiral;
+    } else if (type == "lissajous") {
+        spec.type = TraceSpec::Type::Lissajous;
+    } else if (type == "rose") {
+        spec.type = TraceSpec::Type::Rose;
+    } else if (type == "function") {
+        spec.type = TraceSpec::Type::Function;
+    } else if (type == "chain") {
+        spec.type = TraceSpec::Type::Chain;
+    } else {
+        error = "未知轨迹类型：" + type;
+        return false;
+    }
+
+    if (const gjson::Value* origin = node.find("origin")) {
+        if (origin->kind == gjson::Value::Kind::String) {
+            if (origin->text == "cursor") {
+                spec.origin = TraceSpec::Origin::Cursor;
+            } else if (origin->text == "screenCenter") {
+                spec.origin = TraceSpec::Origin::ScreenCenter;
+            } else if (origin->text == "primaryCenter") {
+                spec.origin = TraceSpec::Origin::PrimaryCenter;
+            } else if (origin->text == "point") {
+                spec.origin = TraceSpec::Origin::Point;
+            } else {
+                error = "未知原点：" + origin->text;
+                return false;
+            }
+        } else if (origin->kind == gjson::Value::Kind::Object) {
+            spec.origin = TraceSpec::Origin::Point;
+            spec.originX = numberOr(*origin, "x", 0.0);
+            spec.originY = numberOr(*origin, "y", 0.0);
+        } else {
+            error = "origin 必须是字符串或 {x, y}";
+            return false;
+        }
+    }
+    if (const gjson::Value* offset = node.find("offset");
+        offset != nullptr && offset->kind == gjson::Value::Kind::Array && offset->items.size() == 2) {
+        spec.offsetX = offset->items[0].number;
+        spec.offsetY = offset->items[1].number;
+    }
+    spec.originX = numberOr(node, "originX", spec.originX);
+    spec.originY = numberOr(node, "originY", spec.originY);
+    spec.offsetX = numberOr(node, "offsetX", spec.offsetX);
+    spec.offsetY = numberOr(node, "offsetY", spec.offsetY);
+
+    if (!intInRange(node, "segments", "trace.segments", 2, 4096, 256, spec.segments, error) ||
+        !intInRange(node, "samples", "trace.samples", 2, 1000, 0, spec.samples, error) ||
+        !intInRange(node, "repeat", "trace.repeat", 1, 1000, 1, spec.repeat, error)) {
+        return false;
+    }
+    if (const gjson::Value* reverse = node.find("reverse")) {
+        spec.reverse = reverse->boolean;
+    }
+    const std::string pace = stringOr(node, "pace", "time");
+    if (pace == "arcLength" || pace == "arc-length") {
+        spec.pace = TraceSpec::Pace::ArcLength;
+    } else if (pace == "time") {
+        spec.pace = TraceSpec::Pace::Time;
+    } else {
+        error = "未知 pace：" + pace + "（支持 time / arcLength）";
+        return false;
+    }
+    spec.paceSet = node.find("pace") != nullptr;
+    const std::string inject = stringOr(node, "inject", stringOr(node, "payload", "sampled"));
+    if (inject == "sampled") {
+        spec.inject = TraceSpec::Inject::Sampled;
+    } else if (inject == "final") {
+        spec.inject = TraceSpec::Inject::Final;
+    } else if (inject == "none") {
+        spec.inject = TraceSpec::Inject::None;
+    } else {
+        error = "未知 inject：" + inject + "（支持 sampled / final / none）";
+        return false;
+    }
+    if (const gjson::Value* injectNode = node.find("inject");
+        injectNode != nullptr && injectNode->kind == gjson::Value::Kind::Boolean) {
+        spec.inject = injectNode->boolean ? TraceSpec::Inject::Sampled : TraceSpec::Inject::None;
+    }
+    if (const gjson::Value* payload = node.find("payload");
+        payload != nullptr && payload->kind == gjson::Value::Kind::Boolean) {
+        spec.inject = payload->boolean ? TraceSpec::Inject::Sampled : TraceSpec::Inject::None;
+    }
+    const std::string unit = stringOr(node, "angleUnit", "deg");
+    if (unit == "rad" || unit == "radians") {
+        spec.angleUnit = TraceSpec::AngleUnit::Radians;
+    } else if (unit == "deg" || unit == "degrees") {
+        spec.angleUnit = TraceSpec::AngleUnit::Degrees;
+    } else {
+        error = "未知 angleUnit：" + unit + "（支持 deg / rad）";
+        return false;
+    }
+    if (const gjson::Value* easing = node.find("easing")) {
+        Easing parsed;
+        if (!parseEasing(*easing, parsed, error)) {
+            return false;
+        }
+        spec.easing = parsed;
+    }
+    spec.window = stringOr(node, "window", "");
+    if (const gjson::Value* approach = node.find("approach")) {
+        if (approach->kind == gjson::Value::Kind::Number) {
+            if (!numberInRange(*approach, "trace.approach", 0.0, kMaxStepDurationMs, spec.approachMs,
+                               error)) {
+                return false;
+            }
+            spec.approachAuto = false;
+        } else if (approach->kind == gjson::Value::Kind::String) {
+            if (approach->text == "auto") {
+                spec.approachAuto = true;
+            } else if (approach->text == "teleport") {
+                spec.approachAuto = false;
+                spec.approachMs = 0.0;
+            } else {
+                error = "未知 approach：" + approach->text + "（支持 auto / teleport / 毫秒数）";
+                return false;
+            }
+        } else {
+            error = "approach 必须是 \"auto\"、\"teleport\" 或毫秒数";
+            return false;
+        }
+    }
+    if (const gjson::Value* easing = node.find("approachEasing")) {
+        Easing parsed;
+        if (!parseEasing(*easing, parsed, error)) {
+            return false;
+        }
+        spec.approachEasing = parsed;
+    }
+
+    switch (spec.type) {
+    case TraceSpec::Type::Points: {
+        const gjson::Value* points = node.find("points");
+        if (points == nullptr || points->kind != gjson::Value::Kind::Array) {
+            error = "points 轨迹需要 points 数组";
+            return false;
+        }
+        for (const gjson::Value& item : points->items) {
+            PointD point;
+            if (item.kind == gjson::Value::Kind::Array && item.items.size() == 2) {
+                point.x = item.items[0].number;
+                point.y = item.items[1].number;
+            } else if (item.kind == gjson::Value::Kind::Object) {
+                point.x = numberOr(item, "x", 0.0);
+                point.y = numberOr(item, "y", 0.0);
+            } else {
+                error = "points 的每个顶点必须是 [x, y] 或 {x, y}";
+                return false;
+            }
+            spec.points.push_back(point);
+        }
+        if (const gjson::Value* closed = node.find("closed")) {
+            spec.closed = closed->boolean;
+        }
+        const std::string smooth = stringOr(node, "smooth", "none");
+        if (smooth == "catmull" || smooth == "catmullRom") {
+            spec.smooth = TraceSpec::Smooth::Catmull;
+        } else if (smooth == "none" || smooth == "linear") {
+            spec.smooth = TraceSpec::Smooth::None;
+        } else {
+            error = "未知 smooth：" + smooth + "（支持 none / catmull）";
+            return false;
+        }
+        spec.tension = std::clamp(numberOr(node, "tension", 0.5), 0.0, 1.0);
+        break;
+    }
+    case TraceSpec::Type::Bezier: {
+        if (!parsePointPair(node, "p0", spec.p0, error) ||
+            !parsePointPair(node, "p1", spec.p1, error) ||
+            !parsePointPair(node, "p2", spec.p2, error) ||
+            !parsePointPair(node, "p3", spec.p3, error)) {
+            return false;
+        }
+        break;
+    }
+    case TraceSpec::Type::Quadratic: {
+        if (!parsePointPair(node, "p0", spec.p0, error) ||
+            !parsePointPair(node, "p1", spec.p1, error) ||
+            !parsePointPair(node, "p2", spec.p2, error)) {
+            return false;
+        }
+        break;
+    }
+    case TraceSpec::Type::Circle: {
+        spec.radius = numberOr(node, "radius", 100.0);
+        spec.startAngle = numberOr(node, "startAngle", 0.0);
+        if (const gjson::Value* clockwise = node.find("clockwise")) {
+            spec.clockwise = clockwise->boolean;
+        }
+        break;
+    }
+    case TraceSpec::Type::Ellipse:
+    case TraceSpec::Type::Arc: {
+        // radius 是 rx = ry 的简写；与显式 rx/ry 同现时以显式值为准，并在 stderr 告警一次。
+        if (const gjson::Value* radius = node.find("radius");
+            radius != nullptr && radius->kind == gjson::Value::Kind::Number && radius->number > 0.0) {
+            if (node.find("rx") != nullptr || node.find("ry") != nullptr) {
+                std::fprintf(stderr, "警告：椭圆/圆弧同时设置了 radius 与 rx/ry，按显式 rx/ry 处理。\n");
+            }
+            spec.rx = radius->number;
+            spec.ry = radius->number;
+        }
+        spec.rx = numberOr(node, "rx", spec.rx);
+        spec.ry = numberOr(node, "ry", spec.ry);
+        spec.rotation = numberOr(node, "rotation", 0.0);
+        spec.startAngle = numberOr(node, "startAngle", 0.0);
+        spec.sweep = numberOr(node, "sweep", spec.type == TraceSpec::Type::Arc ? 90.0 : 0.0);
+        if (const gjson::Value* clockwise = node.find("clockwise")) {
+            spec.clockwise = clockwise->boolean;
+        }
+        break;
+    }
+    case TraceSpec::Type::Wave: {
+        spec.amplitude = numberOr(node, "amplitude", 40.0);
+        spec.wavelength = numberOr(node, "wavelength", 120.0);
+        spec.length = numberOr(node, "length", 240.0);
+        spec.phase = numberOr(node, "phase", 0.0);
+        spec.decay = numberOr(node, "decay", 0.0);
+        const std::string axis = stringOr(node, "axis", "x");
+        if (axis == "y") {
+            spec.axis = TraceSpec::Axis::Y;
+        } else if (axis == "x") {
+            spec.axis = TraceSpec::Axis::X;
+        } else {
+            error = "未知 axis：" + axis;
+            return false;
+        }
+        break;
+    }
+    case TraceSpec::Type::Spiral: {
+        // spiralKind 是唯一规范字段；logarithmic 是历史拼写，规范化成 log。
+        const std::string spiralKind = stringOr(node, "spiralKind", "archimedean");
+        if (spiralKind == "archimedean") {
+            spec.spiralKind = TraceSpec::SpiralKind::Archimedean;
+        } else if (spiralKind == "log" || spiralKind == "logarithmic") {
+            spec.spiralKind = TraceSpec::SpiralKind::Logarithmic;
+        } else {
+            error = "未知 spiralKind：" + spiralKind + "（支持 archimedean / log）";
+            return false;
+        }
+        spec.turns = numberOr(node, "turns", 2.0);
+        spec.startRadius = numberOr(node, "startRadius", 10.0);
+        spec.endRadius = numberOr(node, "endRadius", 100.0);
+        break;
+    }
+    case TraceSpec::Type::Lissajous: {
+        spec.ampX = numberOr(node, "ampX", 100.0);
+        spec.ampY = numberOr(node, "ampY", 100.0);
+        spec.freqX = numberOr(node, "freqX", 3.0);
+        spec.freqY = numberOr(node, "freqY", 2.0);
+        spec.phase = numberOr(node, "phase", 0.0);
+        break;
+    }
+    case TraceSpec::Type::Rose: {
+        spec.radius = numberOr(node, "radius", 100.0);
+        spec.k = numberOr(node, "k", 5.0);
+        break;
+    }
+    case TraceSpec::Type::Function: {
+        const std::string form = stringOr(node, "form", "");
+        if (form == "yOfX" || form == "y") {
+            spec.form = TraceSpec::Form::YOfX;
+        } else if (form == "parametric" || form == "param") {
+            spec.form = TraceSpec::Form::Parametric;
+        } else if (form == "polar") {
+            spec.form = TraceSpec::Form::Polar;
+        } else {
+            error = "function 需要 form：yOfX / parametric / polar";
+            return false;
+        }
+        spec.expr = stringOr(node, "expr", "");
+        spec.xExpr = stringOr(node, "xExpr", "");
+        spec.yExpr = stringOr(node, "yExpr", "");
+        spec.rExpr = stringOr(node, "rExpr", "");
+        spec.xMin = numberOr(node, "xMin", 0.0);
+        spec.xMax = numberOr(node, "xMax", 6.283185307179586);
+        spec.tMin = numberOr(node, "tMin", 0.0);
+        spec.tMax = numberOr(node, "tMax", 6.283185307179586);
+        spec.thetaMin = numberOr(node, "thetaMin", 0.0);
+        spec.thetaMax = numberOr(node, "thetaMax", 6.283185307179586);
+        if (const gjson::Value* vars = node.find("vars")) {
+            if (vars->kind == gjson::Value::Kind::Object) {
+                for (const auto& member : vars->members) {
+                    if (member.second.kind == gjson::Value::Kind::Number) {
+                        spec.vars[member.first] = member.second.number;
+                    }
+                }
+            }
+        }
+        spec.scaleX = numberOr(node, "scaleX", 1.0);
+        spec.scaleY = numberOr(node, "scaleY", 1.0);
+        if (const gjson::Value* fit = node.find("fit")) {
+            spec.fit = fit->boolean;
+        }
+        spec.fitWidth = numberOr(node, "fitWidth", 480.0);
+        spec.fitHeight = numberOr(node, "fitHeight", 320.0);
+        spec.fitPadding = numberOr(node, "fitPadding", 8.0);
+        const std::string onInvalid = stringOr(node, "onInvalid", "error");
+        if (onInvalid == "skip") {
+            spec.onInvalid = TraceSpec::InvalidPolicy::Skip;
+        } else if (onInvalid == "error") {
+            spec.onInvalid = TraceSpec::InvalidPolicy::Error;
+        } else {
+            error = "未知 onInvalid：" + onInvalid + "（支持 error / skip）";
+            return false;
+        }
+        break;
+    }
+    case TraceSpec::Type::Chain: {
+        const gjson::Value* parts = node.find("parts");
+        if (parts == nullptr || parts->kind != gjson::Value::Kind::Array || parts->items.empty()) {
+            error = "chain 需要非空的 parts 数组";
+            return false;
+        }
+        for (const gjson::Value& item : parts->items) {
+            TraceSpec part;
+            if (!parseTraceSpec(item, options, part, error)) {
+                return false;
+            }
+            if (item.find("duration") == nullptr) {
+                error = "chain 的每个 part 都必须显式写 duration";
+                return false;
+            }
+            if (part.type == TraceSpec::Type::Chain) {
+                error = "chain 不能嵌套 chain";
+                return false;
+            }
+            spec.parts.push_back(std::move(part));
+        }
+        if (node.find("duration") != nullptr) {
+            error = "chain 的步骤级 duration 必须省略，时长由各 part 决定";
+            return false;
+        }
+        break;
+    }
+    }
+
+    if (const gjson::Value* duration = node.find("duration");
+        duration != nullptr && duration->kind == gjson::Value::Kind::Number) {
+        if (!numberInRange(*duration, "trace.duration", 1.0, kMaxStepDurationMs, spec.duration, error)) {
+            return false;
+        }
+        spec.durationSet = true;
+    } else if (spec.type != TraceSpec::Type::Chain) {
+        spec.durationSet = true;
+        spec.duration = options.defaultTraceMs;
+    }
+    if (const gjson::Value* anchor = node.find("anchor")) {
+        if (anchor->kind == gjson::Value::Kind::String) {
+            if (anchor->text == "previous") {
+                spec.anchor = TraceSpec::Anchor::Previous;
+            } else if (anchor->text == "origin") {
+                spec.anchor = TraceSpec::Anchor::Origin;
+            } else {
+                error = "未知 anchor：" + anchor->text + "（支持 origin / previous）";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool parseStepValue(const gjson::Value& node, const Options& options, Step& step,
+                    std::string& error) {
+    const std::string action = stringOr(node, "action", "");
+
+    step = Step{};
+    step.label = stringOr(node, "label", "");
+    step.duration = options.defaultMoveMs;
+    step.dragDuration = options.defaultDragMs;
+    // trace 步骤的 duration 属于轨迹参数（下层有 1ms 下界与自己的字段名），
+    // 由 parseTraceSpec 校验，避免同一字段被这里先用 "duration" 的名字抢先拒绝，
+    // 报出与用户书写位置对不上的错误。
+    if (action != "trace") {
+        if (const gjson::Value* duration = node.find("duration");
+            duration != nullptr && duration->kind == gjson::Value::Kind::Number) {
+            double value = 0.0;
+            if (!numberInRange(*duration, "duration", 0.0, kMaxStepDurationMs, value, error)) {
+                return false;
+            }
+            step.duration = value;
+            step.dragDuration = value;
+        }
+    }
+
+    if (action == "move") {
+        step.kind = Step::Kind::Move;
+        if (!intInRange(node, "x", "move.x", -kCoordinateLimit, kCoordinateLimit, 0, step.x, error) ||
+            !intInRange(node, "y", "move.y", -kCoordinateLimit, kCoordinateLimit, 0, step.y, error)) {
+            return false;
+        }
+        if (const gjson::Value* easing = node.find("easing")) {
+            Easing parsed;
+            if (!parseEasing(*easing, parsed, error)) {
+                return false;
+            }
+            step.easing = parsed;
+        }
+    } else if (action == "click") {
+        step.kind = Step::Kind::Click;
+        const std::string button = stringOr(node, "button", "left");
+        step.button = button == "right"   ? MouseButton::Right
+                      : button == "middle" ? MouseButton::Middle
+                                           : MouseButton::Left;
+        if (!intInRange(node, "count", "click.count", 1, 3, 1, step.count, error)) {
+            return false;
+        }
+        if (const gjson::Value* hold = node.find("holdMs");
+            hold != nullptr && hold->kind == gjson::Value::Kind::Number) {
+            double value = 0.0;
+            if (!numberInRange(*hold, "click.holdMs", 10.0, 2000.0, value, error)) {
+                return false;
+            }
+            step.holdMs = value;
+        }
+        if (const gjson::Value* target = node.find("target")) {
+            TargetSelector selector;
+            if (!parseTarget(*target, selector, error)) {
+                return false;
+            }
+            step.target = selector;
+        }
+    } else if (action == "down") {
+        step.kind = Step::Kind::Down;
+        const std::string button = stringOr(node, "button", "left");
+        step.button = button == "right"   ? MouseButton::Right
+                      : button == "middle" ? MouseButton::Middle
+                                           : MouseButton::Left;
+    } else if (action == "up") {
+        step.kind = Step::Kind::Up;
+        const std::string button = stringOr(node, "button", "left");
+        step.button = button == "right"   ? MouseButton::Right
+                      : button == "middle" ? MouseButton::Middle
+                                           : MouseButton::Left;
+    } else if (action == "drag") {
+        step.kind = Step::Kind::Drag;
+        if (const gjson::Value* from = node.find("from")) {
+            PointI parsed;
+            if (!pointInRange(*from, "drag.from", parsed, error)) {
+                return false;
+            }
+            step.from = parsed;
+        }
+        if (const gjson::Value* to = node.find("to")) {
+            PointI parsed;
+            if (!pointInRange(*to, "drag.to", parsed, error)) {
+                return false;
+            }
+            step.to = parsed;
+        }
+        const std::string button = stringOr(node, "button", "left");
+        step.button = button == "right"   ? MouseButton::Right
+                      : button == "middle" ? MouseButton::Middle
+                                           : MouseButton::Left;
+        if (const gjson::Value* easing = node.find("easing")) {
+            Easing parsed;
+            if (!parseEasing(*easing, parsed, error)) {
+                return false;
+            }
+            step.easing = parsed;
+        }
+    } else if (action == "scroll") {
+        step.kind = Step::Kind::Scroll;
+        if (const gjson::Value* dx = node.find("dx");
+            dx != nullptr && dx->kind == gjson::Value::Kind::Number) {
+            int value = 0;
+            if (!intInRange(node, "dx", "scroll.dx", -kScrollWheelLimit, kScrollWheelLimit, 0, value, error)) {
+                return false;
+            }
+            step.dx = value;
+        }
+        if (const gjson::Value* dy = node.find("dy");
+            dy != nullptr && dy->kind == gjson::Value::Kind::Number) {
+            int value = 0;
+            if (!intInRange(node, "dy", "scroll.dy", -kScrollWheelLimit, kScrollWheelLimit, 0, value, error)) {
+                return false;
+            }
+            step.dy = value;
+        }
+        if (const gjson::Value* target = node.find("target")) {
+            TargetSelector selector;
+            if (!parseTarget(*target, selector, error)) {
+                return false;
+            }
+            step.target = selector;
+        }
+    } else if (action == "keyDown" || action == "keyUp" || action == "keyPress") {
+        step.kind = action == "keyDown" ? Step::Kind::KeyDown :
+                    action == "keyUp" ? Step::Kind::KeyUp : Step::Kind::KeyPress;
+        if (!parseKey(stringOr(node, "key", ""), step.key)) {
+            error = "未知按键：" + stringOr(node, "key", "");
+            return false;
+        }
+        if (const gjson::Value* hold = node.find("holdMs")) {
+            double value = 0.0;
+            if (!numberInRange(*hold, "key.holdMs", 10.0, kMaxStepDurationMs, value, error)) {
+                return false;
+            }
+            step.holdMs = value;
+        }
+    } else if (action == "trace") {
+        step.kind = Step::Kind::Trace;
+        if (!parseTraceSpec(node, options, step.trace, error)) {
+            return false;
+        }
+        step.duration = step.trace.duration;
+    } else if (action == "wait") {
+        step.kind = Step::Kind::Wait;
+        step.ms = options.defaultWaitMs;
+        if (const gjson::Value* ms = node.find("ms");
+            ms != nullptr && ms->kind == gjson::Value::Kind::Number) {
+            if (!numberInRange(*ms, "wait.ms", 0.0, kMaxWaitMs, step.ms, error)) {
+                return false;
+            }
+        }
+    } else {
+        error = "未知动作：" + action;
+        return false;
+    }
+    return true;
+}
+
 bool parseScript(const gjson::Value& document, Script& script, std::string& error) {
     script = Script{};
-    script.version = static_cast<int>(numberOr(document, "version", 1));
+    if (!intInRange(document, "version", "version", 1, 1, 1, script.version, error)) {
+        return false;
+    }
     script.name = stringOr(document, "name", "");
     script.description = stringOr(document, "description", "");
 
@@ -534,14 +1187,29 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         Options& out = script.options;
         if (const auto* animation=options->find("animations")) {
             out.animations.enabled=booleanOr(*animation,"enabled",true);
-            out.animations.fadeMs=numberOr(*animation,"fadeMs",180);
-            out.animations.teleportMs=numberOr(*animation,"teleportMs",240);
+            if (!numberInRange(*animation, "fadeMs", "options.animations.fadeMs", 0.0, 2000.0,
+                               out.animations.fadeMs, out.animations.fadeMs, error) ||
+                !numberInRange(*animation, "teleportMs", "options.animations.teleportMs", 0.0, 2000.0,
+                               out.animations.teleportMs, out.animations.teleportMs, error)) {
+                return false;
+            }
         }
         if (const auto* swarm=options->find("swarm")) {
             out.swarm.enabled=booleanOr(*swarm,"enabled",false);
-            out.swarm.concurrency=static_cast<int>(numberOr(*swarm,"concurrency",12));
-            out.swarm.travelMs=numberOr(*swarm,"travelMs",600);
-            if (const auto* seed=swarm->find("seed")) out.swarm.seed=static_cast<unsigned>(seed->number);
+            if (!intInRange(*swarm, "concurrency", "options.swarm.concurrency", 1, 32, 12,
+                            out.swarm.concurrency, error) ||
+                !numberInRange(*swarm, "travelMs", "options.swarm.travelMs", 1.0, 10000.0, 600.0,
+                               out.swarm.travelMs, error)) {
+                return false;
+            }
+            if (const auto* seed = swarm->find("seed");
+                seed != nullptr && seed->kind == gjson::Value::Kind::Number) {
+                double value = 0.0;
+                if (!numberInRange(*seed, "options.swarm.seed", 0.0, kMaxColorSeed, value, error)) {
+                    return false;
+                }
+                out.swarm.seed = static_cast<unsigned>(value);
+            }
         }
         if (const auto* notice=options->find("automationNotice")) {
             out.automationNotice.enabled=booleanOr(*notice,"enabled",true);
@@ -554,9 +1222,17 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         }
         if (const auto* automatic = options->find("autoMouse")) {
             out.autoMouse.enabled = booleanOr(*automatic,"enabled",false);
-            if (const auto* point = automatic->find("spawn"))
-                out.autoMouse.spawn = PointI{static_cast<int>(point->items[0].number),static_cast<int>(point->items[1].number)};
-            out.autoMouse.maxCount = static_cast<int>(numberOr(*automatic,"maxCount",8));
+            if (const auto* point = automatic->find("spawn")) {
+                PointI parsed;
+                if (!pointInRange(*point, "options.autoMouse.spawn", parsed, error)) {
+                    return false;
+                }
+                out.autoMouse.spawn = parsed;
+            }
+            if (!intInRange(*automatic, "maxCount", "options.autoMouse.maxCount", 1, 16, 8,
+                            out.autoMouse.maxCount, error)) {
+                return false;
+            }
             out.autoMouse.replaceOldest = stringOr(*automatic,"overflow","replaceOldest")=="replaceOldest";
         }
         out.speed = std::clamp(numberOr(*options, "speed", 1.0), 0.1, 10.0);
@@ -589,10 +1265,25 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             parseColor(stringOr(*cursor, "trail", "#FFFFFF"), out.cursor.trail);
             out.cursor.trailOpacity = std::clamp(numberOr(*cursor, "trailOpacity", 0.43), 0.0, 1.0);
             out.cursor.trailWidth = std::clamp(numberOr(*cursor, "trailWidth", 4.5), 0.1, 12.0);
+            if (const gjson::Value* halo = cursor->find("halo")) {
+                if (halo->kind == gjson::Value::Kind::Boolean) {
+                    out.cursor.halo.enabled = halo->boolean;
+                } else if (halo->kind == gjson::Value::Kind::Object) {
+                    out.cursor.halo.enabled = booleanOr(*halo, "enabled", out.cursor.halo.enabled);
+                    out.cursor.halo.radius =
+                        std::clamp(numberOr(*halo, "radius", out.cursor.halo.radius), 0.0, 200.0);
+                    out.cursor.halo.opacity =
+                        std::clamp(numberOr(*halo, "opacity", out.cursor.halo.opacity), 0.0, 1.0);
+                }
+            }
         }
         if (const auto* colorSeed = options->find("colorSeed");
             colorSeed != nullptr && colorSeed->kind == gjson::Value::Kind::Number) {
-            out.colorSeed = static_cast<std::uint32_t>(colorSeed->number);
+            double value = 0.0;
+            if (!numberInRange(*colorSeed, "options.colorSeed", 0.0, kMaxColorSeed, value, error)) {
+                return false;
+            }
+            out.colorSeed = static_cast<std::uint32_t>(value);
         }
 
         const std::string activity = stringOr(*options, "userActivity", "ignore");
@@ -601,8 +1292,12 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
         else out.userActivity = UserActivityPolicy::Ignore;
 
         out.avoidUserCursor = booleanOr(*options, "avoidUserCursor", false);
-        out.conflictRadius = static_cast<int>(numberOr(*options, "conflictRadius", 64));
-        out.conflictTimeoutMs = static_cast<int>(numberOr(*options, "conflictTimeoutMs", 5000));
+        if (!intInRange(*options, "conflictRadius", "options.conflictRadius", 8, 500, 64,
+                        out.conflictRadius, error) ||
+            !intInRange(*options, "conflictTimeoutMs", "options.conflictTimeoutMs", 100, 60000, 5000,
+                        out.conflictTimeoutMs, error)) {
+            return false;
+        }
         out.stopOnError = booleanOr(*options, "stopOnError", true);
         out.keyboardWindow = stringOr(*options, "keyboardWindow", "");
         out.showKeys = booleanOr(*options, "showKeys", true);
@@ -610,12 +1305,23 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             out.keyOverlay.fontSize = static_cast<int>(std::clamp(numberOr(*keyOverlay, "fontSize", 52), 12.0, 128.0));
             out.keyOverlay.backgroundOpacity = std::clamp(numberOr(*keyOverlay, "backgroundOpacity", 0.73), 0.0, 1.0);
         }
-        out.clickHoldMs = numberOr(*options, "clickHoldMs", 60.0);
+        out.clickHoldMs = 60.0;
+        if (!numberInRange(*options, "clickHoldMs", "options.clickHoldMs", 10.0, 2000.0, out.clickHoldMs,
+                           out.clickHoldMs, error)) {
+            return false;
+        }
         out.defaultMoveMs = std::clamp(numberOr(*options, "defaultMoveMs", 400.0), 0.0, 60000.0);
         out.defaultWaitMs = std::clamp(numberOr(*options, "defaultWaitMs", 250.0), 0.0, 60000.0);
         out.defaultDragMs = std::clamp(numberOr(*options, "defaultDragMs", 600.0), 0.0, 60000.0);
-        out.doubleClickIntervalMs = numberOr(*options, "doubleClickIntervalMs", 500.0);
-        out.cdpPort = static_cast<int>(numberOr(*options, "cdpPort", 9222));
+        out.defaultTraceMs = std::clamp(numberOr(*options, "defaultTraceMs", 1600.0), 1.0, 60000.0);
+        out.doubleClickIntervalMs = 500.0;
+        if (!numberInRange(*options, "doubleClickIntervalMs", "options.doubleClickIntervalMs", 50.0, 2000.0,
+                           out.doubleClickIntervalMs, out.doubleClickIntervalMs, error)) {
+            return false;
+        }
+        if (!intInRange(*options, "cdpPort", "options.cdpPort", 1, 65535, 9222, out.cdpPort, error)) {
+            return false;
+        }
         const std::string cdpUrl = stringOr(*options, "cdpUrl", "");
         if (!cdpUrl.empty()) {
             out.cdpUrl = cdpUrl;
@@ -642,10 +1348,20 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
             track.options.swarm.enabled=false; // 根调度设置不构成任务内的第二层蜂群。
             track.id = stringOr(node, "id", "");
             track.name = track.id;
-            if (const auto* start = node.find("start")) track.start = PointI{
-                static_cast<int>(start->items[0].number), static_cast<int>(start->items[1].number)};
-            if (const auto* at=node.find("at")) track.start=PointI{
-                static_cast<int>(at->items[0].number),static_cast<int>(at->items[1].number)};
+            if (const auto* start = node.find("start")) {
+                PointI parsed;
+                if (!pointInRange(*start, tasks ? "tasks.start" : "mice.start", parsed, error)) {
+                    return false;
+                }
+                track.start = parsed;
+            }
+            if (const auto* at = node.find("at")) {
+                PointI parsed;
+                if (!pointInRange(*at, "tasks.at", parsed, error)) {
+                    return false;
+                }
+                track.start = parsed;
+            }
             // 默认按轨分色；显式给出 primary 时尊重用户设置。
             const auto* appearance = childOptions.find("cursor");
             if (!appearance || !appearance->find("primary")) {
@@ -663,111 +1379,10 @@ bool parseScript(const gjson::Value& document, Script& script, std::string& erro
     }
 
     for (std::size_t index = 0; index < steps->items.size(); ++index) {
-        const gjson::Value& node = steps->items[index];
-        const std::string action = stringOr(node, "action", "");
         Step step;
-        step.label = stringOr(node, "label", "");
-        step.duration = numberOr(node, "duration", script.options.defaultMoveMs);
-        step.dragDuration = numberOr(node, "duration", script.options.defaultDragMs);
-
-        if (action == "move") {
-            step.kind = Step::Kind::Move;
-            step.x = static_cast<int>(numberOr(node, "x", 0));
-            step.y = static_cast<int>(numberOr(node, "y", 0));
-            if (const gjson::Value* easing = node.find("easing")) {
-                Easing parsed;
-                if (!parseEasing(*easing, parsed, error)) {
-                    return false;
-                }
-                step.easing = parsed;
-            }
-        } else if (action == "click") {
-            step.kind = Step::Kind::Click;
-            const std::string button = stringOr(node, "button", "left");
-            step.button = button == "right"   ? MouseButton::Right
-                          : button == "middle" ? MouseButton::Middle
-                                               : MouseButton::Left;
-            step.count = std::clamp(static_cast<int>(numberOr(node, "count", 1)), 1, 3);
-            if (const gjson::Value* hold = node.find("holdMs");
-                hold != nullptr && hold->kind == gjson::Value::Kind::Number) {
-                step.holdMs = hold->number;
-            }
-            if (const gjson::Value* target = node.find("target")) {
-                TargetSelector selector;
-                if (!parseTarget(*target, selector, error)) {
-                    return false;
-                }
-                step.target = selector;
-            }
-        } else if (action == "down") {
-            step.kind = Step::Kind::Down;
-            const std::string button = stringOr(node, "button", "left");
-            step.button = button == "right"   ? MouseButton::Right
-                          : button == "middle" ? MouseButton::Middle
-                                               : MouseButton::Left;
-        } else if (action == "up") {
-            step.kind = Step::Kind::Up;
-            const std::string button = stringOr(node, "button", "left");
-            step.button = button == "right"   ? MouseButton::Right
-                          : button == "middle" ? MouseButton::Middle
-                                               : MouseButton::Left;
-        } else if (action == "drag") {
-            step.kind = Step::Kind::Drag;
-            if (const gjson::Value* from = node.find("from")) {
-                if (from->kind == gjson::Value::Kind::Array && from->items.size() == 2) {
-                    step.from = PointI{static_cast<int>(from->items[0].number),
-                                       static_cast<int>(from->items[1].number)};
-                }
-            }
-            const gjson::Value* to = node.find("to");
-            if (to != nullptr && to->kind == gjson::Value::Kind::Array && to->items.size() == 2) {
-                step.to = PointI{static_cast<int>(to->items[0].number),
-                                 static_cast<int>(to->items[1].number)};
-            }
-            const std::string button = stringOr(node, "button", "left");
-            step.button = button == "right"   ? MouseButton::Right
-                          : button == "middle" ? MouseButton::Middle
-                                               : MouseButton::Left;
-            if (const gjson::Value* easing = node.find("easing")) {
-                Easing parsed;
-                if (!parseEasing(*easing, parsed, error)) {
-                    return false;
-                }
-                step.easing = parsed;
-            }
-        } else if (action == "scroll") {
-            step.kind = Step::Kind::Scroll;
-            if (const gjson::Value* dx = node.find("dx");
-                dx != nullptr && dx->kind == gjson::Value::Kind::Number) {
-                step.dx = static_cast<int>(dx->number);
-            }
-            if (const gjson::Value* dy = node.find("dy");
-                dy != nullptr && dy->kind == gjson::Value::Kind::Number) {
-                step.dy = static_cast<int>(dy->number);
-            }
-            if (const gjson::Value* target = node.find("target")) {
-                TargetSelector selector;
-                if (!parseTarget(*target, selector, error)) {
-                    return false;
-                }
-                step.target = selector;
-            }
-        } else if (action == "keyDown" || action == "keyUp" || action == "keyPress") {
-            step.kind = action == "keyDown" ? Step::Kind::KeyDown :
-                        action == "keyUp" ? Step::Kind::KeyUp : Step::Kind::KeyPress;
-            if (!parseKey(stringOr(node, "key", ""), step.key)) {
-                error = "未知按键：" + stringOr(node, "key", "");
-                return false;
-            }
-            if (const auto* hold = node.find("holdMs")) step.holdMs = hold->number;
-        } else if (action == "wait") {
-            step.kind = Step::Kind::Wait;
-            step.ms = numberOr(node, "ms", script.options.defaultWaitMs);
-        } else {
-            error = "未知动作：" + action;
+        if (!parseStepValue(steps->items[index], script.options, step, error)) {
             return false;
         }
-
         script.steps.push_back(step);
     }
 
@@ -804,6 +1419,22 @@ double estimateDurationMs(const Script& script) {
             case Step::Kind::KeyUp: break;
             case Step::Kind::Wait: total += step.ms; break;
             case Step::Kind::Scroll: total += 100.0; break;
+            case Step::Kind::Trace: {
+                double loopMs = step.trace.duration;
+                if (step.trace.type == TraceSpec::Type::Chain) {
+                    loopMs = 0.0;
+                    for (const TraceSpec& part : step.trace.parts) {
+                        loopMs += part.duration;
+                    }
+                }
+                total += loopMs * std::max(1, step.trace.repeat);
+                if (!step.trace.approachAuto && step.trace.approachMs > 0.0) {
+                    total += step.trace.approachMs;
+                } else if (step.trace.approachAuto) {
+                    total += 250.0;
+                }
+                break;
+            }
             case Step::Kind::Down:
             case Step::Kind::Up: break;
         }
@@ -874,6 +1505,14 @@ std::vector<SchemaIssue> checkSemantics(const Script& script) {
         issues.push_back({true, "$.steps[" + std::to_string(index) + "]", "keyDown 没有对应的 keyUp：" + code});
     if (chooseBackend(script) == BackendKind::Cdp && !script.options.keyboardWindow.empty())
         issues.push_back({true, "$.options.keyboardWindow", "cdp 使用页面焦点，不支持 Windows 窗口标题"});
+    if (chooseBackend(script) == BackendKind::Cdp) {
+        for (std::size_t i = 0; i < script.steps.size(); ++i) {
+            if (script.steps[i].kind == Step::Kind::Trace) {
+                issues.push_back({true, "$.steps[" + std::to_string(i) + "]",
+                                  "cdp 后端不支持坐标轨迹；请使用 wm 或 uia 后端"});
+            }
+        }
+    }
 
     // down/up 配对：未闭合的按下状态会把目标应用一直卡在“按住”。
     struct Open {
@@ -953,6 +1592,24 @@ std::vector<SchemaIssue> checkSemantics(const Script& script) {
     return issues;
 }
 
+std::string traceTypeName(const TraceSpec& trace) {
+    switch (trace.type) {
+    case TraceSpec::Type::Points: return "顶点路径";
+    case TraceSpec::Type::Bezier: return "贝塞尔";
+    case TraceSpec::Type::Quadratic: return "二次贝塞尔";
+    case TraceSpec::Type::Circle: return "圆";
+    case TraceSpec::Type::Ellipse: return "椭圆";
+    case TraceSpec::Type::Arc: return "圆弧";
+    case TraceSpec::Type::Wave: return "波浪";
+    case TraceSpec::Type::Spiral: return "螺线";
+    case TraceSpec::Type::Lissajous: return "李萨如";
+    case TraceSpec::Type::Rose: return "玫瑰线";
+    case TraceSpec::Type::Function: return "函数";
+    case TraceSpec::Type::Chain: return "链式";
+    }
+    return "轨迹";
+}
+
 std::string describeStep(const Step& step, const Options& options) {
     char buffer[256];
     switch (step.kind) {
@@ -988,6 +1645,19 @@ std::string describeStep(const Step& step, const Options& options) {
             std::snprintf(buffer, sizeof(buffer), "等待 %.0fms",
                           step.ms / std::max(options.speed, 0.1));
             break;
+        case Step::Kind::Trace: {
+            double loopMs = step.trace.duration;
+            if (step.trace.type == TraceSpec::Type::Chain) {
+                loopMs = 0.0;
+                for (const TraceSpec& part : step.trace.parts) {
+                    loopMs += part.duration;
+                }
+            }
+            std::snprintf(buffer, sizeof(buffer), "轨迹 %s %.0fms x%d", traceTypeName(step.trace).c_str(),
+                          loopMs * std::max(1, step.trace.repeat) / std::max(options.speed, 0.1),
+                          step.trace.repeat);
+            break;
+        }
     }
     std::string text = buffer;
     if (!step.label.empty()) {

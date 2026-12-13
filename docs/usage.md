@@ -57,6 +57,7 @@ GSimmouse 是 Windows C++20 命令行程序。它读取 JSON 脚本，绘制虚�
 | stopOnError | 布尔值 | true | 为协议保留；当前执行器遇到注入失败仍会停止，设置 false 暂不改变行为 |
 | clickHoldMs | 10–2000 毫秒 | 60 | click 和未指定 keyPress.holdMs 的按住时长 |
 | defaultMoveMs | 0–60000 毫秒 | 400 | move 省略 duration 时使用；0 为瞬移 |
+| defaultTraceMs | 1–60000 毫秒 | 1600 | trace 省略 duration 时使用（chain 由各段时长相加） |
 | defaultWaitMs | 0–60000 毫秒 | 250 | wait 省略 ms 时使用 |
 | defaultDragMs | 0–60000 毫秒 | 600 | drag 省略 duration 时使用 |
 | doubleClickIntervalMs | 50–2000 毫秒 | 500 | 双击间隔 |
@@ -85,10 +86,13 @@ GSimmouse 是 Windows C++20 命令行程序。它读取 JSON 脚本，绘制虚�
 | trail | #FFFFFF | 拖尾颜色，默认白色 |
 | trailOpacity | 0.43 | 拖尾不透明度 |
 | trailWidth | 4.5 | 拖尾最大宽度 |
+| halo | true | 与光标同色的圆形光晕，默认开启；也可写 `{enabled, radius, opacity}`，radius 默认 22（1 倍缩放下的像素，最大 200），opacity 默认 0.34 |
 
 ### 3.3 animations
 
-enabled 默认开启。设为 false 后，出场和卸载渐隐渐显、零时长移动的变小渐隐与变大渐显、左右移动转向动画全部关闭；坐标和输入行为仍执行。fadeMs 默认 180，teleportMs 默认 240。
+enabled 默认开启。设为 false 后，出场和卸载渐隐渐显、零时长移动的变小渐隐与变大渐显、左右移动的转向平滑全部关闭；坐标和输入行为仍执行。fadeMs 默认 180，teleportMs 默认 240。
+
+左右移动的转向角由水平速度决定：光标静止时 0°，速度越快角度越大，封顶 20°。速度取最近 140ms 的水平位移平均，因此起步时角度会从 0° 连续长到目标值、停下后自然回正，不需要额外的转向补间；连续快速移动之间也不会闪回 0°。关闭 animations 时改为按每个移动片段的平均水平速度直接取固定角度。
 
 ### 3.4 automationNotice
 
@@ -130,6 +134,7 @@ swarm.enabled 为 true 时使用 tasks。每个任务从屏幕四条边随机位
 | action | 必填字段 | 可选字段、范围与默认值 |
 |---|---|---|
 | move | x、y（整数） | duration 0–60000，默认 defaultMoveMs；easing |
+| trace | type | 轨迹字段见 4.1；origin 默认 cursor；duration 默认 defaultTraceMs |
 | click | 无 | button 为 left/right/middle，默认 left；count 1–3，默认 1；holdMs 10–2000，默认 clickHoldMs；target |
 | down | 无 | button 默认 left；必须和 up 配对 |
 | up | 无 | button 默认 left |
@@ -148,6 +153,41 @@ scroll 每格对应 120 个滚轮单位。move 的 duration 为 0 时是瞬移�
 
 target 的 by 必须是 automationId、name 或 selector；value 长度为 1–200。window 是可选的窗口标题片段，长度为 1–200。
 
+## 4.1 轨迹 trace
+
+trace 把光标沿一条数学路径移动。坐标使用物理像素，y 轴向上；所有数值字段都可以写小数，渲染时会四舍五入。
+
+原点由 origin 决定：cursor（默认，动作开始时的光标位置）、screenCenter（虚拟屏幕中心）、primaryCenter（主屏中心）或 point（配合 originX/originY）。offsetX/offsetY 在所有原点上叠加；chain 续接时用 anchor: "previous" 从上一段终点开始（默认是 "origin"，各段独占步骤原点）。
+
+| type | 路径 | 主要字段 |
+|---|---|---|
+| points | 折线，可平滑 | points[{x,y}]、closed、smooth: none/catmull、tension 0–1 |
+| bezier | 三次贝塞尔 | p0、p1、p2、p3 |
+| quadratic | 二次贝塞尔 | p0、p1、p2（相对原点） |
+| circle | 圆 | radius；startAngle |
+| ellipse | 椭圆 | rx、ry、rotation；startAngle |
+| arc | 圆弧 | radius、startAngle、sweep（带符号，≤360）、clockwise |
+| wave | 正弦波 | amplitude、wavelength、length、phase、decay、axis: x/y |
+| spiral | 螺旋 | spiralKind: archimedean/log、turns 或 startRadius + endRadius |
+| lissajous | 李萨如曲线 | ampX、ampY、freqX、freqY；闭合取最小公倍数 |
+| rose | 玫瑰线 | radius、k、startAngle |
+| function | 自定义函数 | form: yOfX/parametric/polar、expr/xExpr+yExpr/rExpr、定义域、vars、fit |
+| chain | 依次播放子轨迹 | parts[]，每段必须写 duration；总时长等于各段相加 |
+
+公共字段：duration、easing（整条轨迹的进度曲线）、repeat 1–1000、reverse、pace: time/arcLength、segments 2–4096（采样精度，默认 256）、samples 2–1000（注入点数量，默认按 16ms 一个）、inject（别名 payload）: sampled/final/none、angleUnit: degrees/radians、approach（auto 250ms / teleport / 毫秒数）、approachEasing、window、onInvalid: error/skip。
+
+function 的表达式支持 + - * / % ^、比较与逻辑、三元 ?:、sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/exp/log/ln/log2/log10/sqrt/abs/pow/min/max/mod/floor/ceil/round/sign/clamp/lerp/smoothstep 和常量 pi/e/tau。自变量：yOfX 用 x，parametric 用 t，polar 用 theta（弧度；thetaMin/thetaMax 默认 0..2π）；vars 里的名字同样可引用。
+
+单位与屏幕：数学坐标以原点为准、y 轴向上，换算到屏幕时翻转 y。显式 scaleX/scaleY 直接缩放；fit: true 时按 fitWidth×fitHeight（默认 480×320）等比缩小并居中（只缩不放），fitPadding 控制边距；包围盒用 Tukey 围栏计算，极点附近的离群采样不参与缩放。结果超出虚拟屏幕（±1px 容差）会报错；onInvalid: "skip" 会跳过函数无定义的采样点（例如 sqrt(x) 的 x<0），全部无效仍报错。函数轨迹会自动识别 1/x、tan(x) 这类垂直渐近线并在极点处断开，不会画出假竖线。
+
+chain 的每段沿用同一套字段，但不能再嵌套 chain、不能给单段设 repeat；段内 origin 先按自身规则解析，再由 anchor 平移到上一段终点。
+
+注入与上限：sampled 每 16ms 注入一次真实移动（落在段末），final 只在每圈结束注入一次，none 完全不注入真实移动、只做视觉。注入次数超过 599 次会报错，可减少 repeat/duration/segments，或改用 inject: "final"。
+
+固定窗口：trace.window 写目标窗口标题片段时，注入的移动会先 ScreenToClient 再投递 WM_MOUSEMOVE，避免窗口移动导致轨迹偏移；窗口不存在会报错。wm 与 uia 后端支持，cdp 后端不支持坐标轨迹（校验阶段即拒绝）。
+
+示例见 samples/trace-circles.json、trace-bezier.json、trace-function.json、trace-chain.json。
+
 ## 5. 多鼠标 mice
 
     {
@@ -161,7 +201,7 @@ target 的 by 必须是 automationId、name 或 selector；value 长度为 1–2
 
 每项必须有唯一 id 和 steps，可选 start。id 长度为 1–32，只能使用字母、数字、下划线和短横线；start 是 [x,y] 物理像素坐标。
 
-轨道 options 可覆盖：speed、backend、easing、trail、trailMs、rippleMs、scale、opacity、colorSeed、cursor、clickHoldMs、doubleClickIntervalMs、cdpPort、cdpUrl、keyboardWindow、showKeys、keyOverlay、autoMouse、animations、automationNotice、defaultMoveMs、defaultWaitMs、defaultDragMs。userActivity、avoidUserCursor、conflictRadius、conflictTimeoutMs、stopOnError 和 swarm 只在根 options 配置。
+轨道 options 可覆盖：speed、backend、easing、trail、trailMs、rippleMs、scale、opacity、colorSeed、cursor、clickHoldMs、doubleClickIntervalMs、cdpPort、cdpUrl、keyboardWindow、showKeys、keyOverlay、autoMouse、animations、automationNotice、defaultMoveMs、defaultTraceMs、defaultWaitMs、defaultDragMs。userActivity、avoidUserCursor、conflictRadius、conflictTimeoutMs、stopOnError 和 swarm 只在根 options 配置。
 
 tasks 的每项必须包含唯一 id、工作点 at 和 steps，可选 options。at 是 [x,y]，也是鼠标飞入后开始执行任务的位置。输入资源按 FIFO 仲裁；持有键或鼠标按钮期间不会切换资源。
 
@@ -190,6 +230,7 @@ tasks 的每项必须包含唯一 id、工作点 at 和 steps，可选 options�
 | --user-activity | ignore/pause/cancel | 覆盖真实用户输入策略 |
 | --cdp-port | 1–65535 | 覆盖 cdpPort |
 | --no-trail | 无 | 关闭拖尾 |
+| --no-halo | 无 | 关闭光标光晕 |
 | --no-automation-notice | 无 | 关闭四边色条和顶部提示 |
 | --snapshot | BMP 文件路径 | 保存时间轴中间帧，不执行输入 |
 | --profile | 无 | 输出帧数、提交次数和平均绘制耗时 |
@@ -215,3 +256,32 @@ tasks 的每项必须包含唯一 id、工作点 at 和 steps，可选 options�
 ```
 
 覆盖文件必须只包含一个 `options` 对象，其中字段与根级 `options` 的 Schema 一致，可以只填写需要修改的字段。导入会替换上一份用户覆盖，未填写的字段恢复使用内嵌值；非法导入返回 2 并保留原覆盖。`defaults path` 显示实际保存位置；用户覆盖损坏时会显示错误，可用 `defaults reset` 恢复。配置优先级为内嵌默认值、用户覆盖、脚本根级 `options`、轨道或任务局部 `options`，再由命令行覆盖。`defaults show` 仅展示前两层的合并结果。生产脚本建议显式固定 `colorSeed`、后端、动作时长和提示层配置，以获得可重复结果。
+
+## 8. 实时模式（live）
+
+`live` 用于逐条下发动作并立即执行：stdin 每行一个 JSON 帧，stdout 每行一个 JSON 应答，动作按到达顺序串行排队，不会重叠。
+
+```powershell
+build\gsim-cpp.exe live --backend uia --live-idle-timeout 30000
+```
+
+最小交互（每行一段输入）：
+
+```json
+{"id":1,"op":"command","step":{"action":"move","x":420,"y":300,"duration":600}}
+{"id":2,"op":"command","step":{"action":"click","target":{"by":"automationId","value":"submit"},"window":"登录"}}
+{"id":3,"op":"probe","target":{"by":"name","value":"关闭"}}
+{"id":4,"op":"status"}
+{"id":5,"op":"shutdown"}
+```
+
+要点：
+
+- `step` 与脚本 `steps[]` 的写法完全一致，直接复用同一份 Schema 与默认值。
+- `await` 控制 ack 时机：`input`（默认，动作完成）、`visual`（视觉结束即回，适合衔接瞬态界面）、`none`（排队即回）。
+- `after` / `at` 用于错开时机：前者相对上一条命令结束，后者是会话内绝对毫秒。
+- 用户活动策略固定为 `ignore`；`--live-idle-timeout` 到期自动退出，`{"op":"shutdown"}` 优雅收尾，`{"op":"shutdown","force":true}` 立即退出。
+- 目标在命令开始执行时才解析并缓存；`--live-target-wait`、`--live-target-timeout`、`--live-no-target-cache` 控制定位行为。
+- 协议细节、错误码与客户端示例见 [live-mode.md](live-mode.md)。
+
+实时模式与 `run` 共用渲染、键盘覆盖层、自动化提示层与后端；`--no-render` 可用于无窗口环境。

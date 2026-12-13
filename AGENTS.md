@@ -2,7 +2,7 @@
 
 - 项目是独立的 Windows C++20 命令行应用；保持修改聚焦于本项目。
 - 构建：`pwsh build.ps1`；需 Windows、PowerShell 7、MSVC 与 Windows SDK。
-- 校验示例：`build\\gsim-cpp.exe validate samples\\hello.json`。涉及取消逻辑时运行 `tests\\cancel-test.exe` 对应场景。
+- 校验示例：`build\\gsim-cpp.exe validate samples\\hello.json`。涉及取消逻辑时运行 `tests\\cancel-test.exe` 对应场景。实时模式自检：`build\\gsim-cpp.exe live --backend wm --no-render < samples\\live-demo.ndjson`（协议见 `docs/live-mode.md`）。必须显式给 `--backend wm`：默认 `auto` 在无可锚定目标时按设计拒绝，退出码 4 是预期行为而不是故障。
 - 修改脚本格式或语义时同步检查 `schema/script.schema.json` 与 `samples/`；SVG 与 Schema 的生成文件位于 `build/`，不要手改。
 - 后端不得意外控制真实系统光标；错误应可见且退出码保持稳定。
 - 文档用简体中文，描述以当前源码和实际命令为准。

@@ -1,0 +1,3 @@
+{"id":1,"op":"command","step":{"action":"wait","ms":2000}}
+{"id":2,"op":"command","step":{"action":"wait","ms":50}}
+{"id":3,"op":"command","step":{"action":"wait","ms":50}}

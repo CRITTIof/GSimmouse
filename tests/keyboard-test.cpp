@@ -104,7 +104,9 @@ void testProcess(const std::wstring& exe, const std::wstring& scriptPath, const 
         "\",\"keyboardWindow\":\"GSimmouse keyboard test receiver\"},\"steps\":["
         "{\"action\":\"keyDown\",\"key\":\"Ctrl\"},"
         "{\"action\":\"wait\",\"ms\":300},";
-    if (fail) file << "{\"action\":\"move\",\"x\":2147483647,\"y\":2147483647,\"duration\":0},";
+    // P1-9 之后越界坐标在解析层就被拒绝（此时尚未注入任何按键，退出码 2），不再能制造"运行中失败"。
+    // 改用"重复按下 Ctrl"：script 校验层（检查脚本语义）同样会在注入前拒绝，退出码 2、零按键事件。
+    if (fail) file << "{\"action\":\"keyDown\",\"key\":\"Ctrl\"},";
     file << "{\"action\":\"keyPress\",\"key\":\"A\",\"holdMs\":80},"
         "{\"action\":\"keyUp\",\"key\":\"Ctrl\"}]}";
     file.close();
@@ -123,10 +125,15 @@ void testProcess(const std::wstring& exe, const std::wstring& scriptPath, const 
     GetExitCodeProcess(process.hProcess,&exit);
     if (exit==STILL_ACTIVE) TerminateProcess(process.hProcess,99);
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
-    require(exit==static_cast<DWORD>(cancel ? 130 : fail ? 3 : 0),"CLI exit code");
-    require(events.size()==static_cast<std::size_t>((cancel||fail) ? 2 : 4),"CLI key event count");
-    require(events.front().message==WM_KEYDOWN && events.front().vk==VK_CONTROL,"CLI initial keydown");
-    require(events.back().message==WM_KEYUP && events.back().vk==VK_CONTROL,"CLI release held modifier on every exit");
+    require(exit==static_cast<DWORD>(cancel ? 130 : fail ? 2 : 0),"CLI exit code");
+    if (fail) {
+        // 校验期拒绝：语义错误的脚本必须在任何注入之前拦下，不能出现"只发了一半按键"的中间态。
+        require(events.empty(),"invalid script must not inject any key");
+    } else {
+        require(events.size()==static_cast<std::size_t>(cancel ? 2 : 4),"CLI key event count");
+        require(events.front().message==WM_KEYDOWN && events.front().vk==VK_CONTROL,"CLI initial keydown");
+        require(events.back().message==WM_KEYUP && events.back().vk==VK_CONTROL,"CLI release held modifier on every exit");
+    }
 }
 }
 

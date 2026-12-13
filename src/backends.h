@@ -25,7 +25,6 @@ enum class BackendFailureKind {
 
 /// 将后端返回的稳定中文错误映射为可供依赖方记录和重试策略使用的类别。
 BackendFailureKind classifyBackendError(const std::string& error);
-const char* backendFailureKindName(BackendFailureKind kind);
 
 class Backend {
 public:
@@ -49,7 +48,20 @@ public:
         return false;
     }
 
+    /// 元素定位的等待预算（毫秒）；只对内部会重试的后端生效。
+    virtual void setTargetWaitMs(int milliseconds) { (void)milliseconds; }
+
     virtual bool move(int x, int y, unsigned buttons, std::string& error) = 0;
+    /// 固定窗口移动：按标题子串找到窗口并直接向该窗口投递；用于轨迹窗口回放。
+    virtual bool moveWindow(const std::string& title, int x, int y, unsigned buttons,
+                            std::string& error) {
+        (void)title;
+        (void)x;
+        (void)y;
+        (void)buttons;
+        error = std::string(name()) + " 后端不支持固定窗口移动";
+        return false;
+    }
     virtual bool buttonDown(int x, int y, MouseButton button, bool multiClick,
                             std::string& error) = 0;
     virtual bool buttonUp(int x, int y, MouseButton button, std::string& error) = 0;
@@ -88,6 +100,8 @@ public:
                        std::string& resource, std::string& error) override;
 
     bool move(int x, int y, unsigned buttons, std::string& error) override;
+    bool moveWindow(const std::string& title, int x, int y, unsigned buttons,
+                    std::string& error) override;
     bool buttonDown(int x, int y, MouseButton button, bool multiClick,
                     std::string& error) override;
     bool buttonUp(int x, int y, MouseButton button, std::string& error) override;
@@ -132,6 +146,10 @@ public:
     bool move(int x, int y, unsigned buttons, std::string& error) override {
         return coordinates_.move(x, y, buttons, error);
     }
+    bool moveWindow(const std::string& title, int x, int y, unsigned buttons,
+                    std::string& error) override {
+        return coordinates_.moveWindow(title, x, y, buttons, error);
+    }
     bool buttonDown(int x, int y, MouseButton button, bool multiClick,
                     std::string& error) override {
         return coordinates_.buttonDown(x, y, button, multiClick, error);
@@ -168,6 +186,7 @@ public:
                        std::string& resource, std::string& error) override;
 
     bool resolveTarget(const TargetSelector& target, PointI& point, std::string& detail) override;
+    void setTargetWaitMs(int milliseconds) override;
     bool activateTarget(const TargetSelector& target, MouseButton button, bool multiClick,
                         std::string& error) override;
     bool scrollTarget(const TargetSelector& target, int deltaX, int deltaY,
@@ -191,6 +210,7 @@ private:
     std::string inputResource_;
     std::optional<std::string> pendingMouseRelease_;
     bool connected_ = false;
+    int targetWaitMs_ = 3000;  // 元素定位等待预算
     std::vector<Key> pressedKeys_;
     bool dispatchKey(const Key& key, bool down, std::string& error);
 };

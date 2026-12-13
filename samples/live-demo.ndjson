@@ -1,0 +1,4 @@
+{"id":1,"op":"ping"}
+{"id":2,"op":"command","step":{"action":"wait","ms":200}}
+{"id":3,"op":"status"}
+{"id":4,"op":"shutdown"}

@@ -1,0 +1,25 @@
+{
+  "$schema": "../schema/script.schema.json",
+  "version": 1,
+  "name": "轨迹：贝塞尔与折线",
+  "description": "三次/二次贝塞尔曲线、折线与平滑折线",
+  "options": { "speed": 1.0, "trail": true },
+  "steps": [
+    {
+      "action": "trace", "type": "bezier", "duration": 900, "label": "三次贝塞尔",
+      "p0": { "x": -220, "y": 120 }, "p1": { "x": -120, "y": -180 },
+      "p2": { "x": 120, "y": 180 }, "p3": { "x": 220, "y": -120 }
+    },
+    {
+      "action": "trace", "type": "quadratic", "duration": 600, "label": "二次贝塞尔",
+      "p0": { "x": 0, "y": 0 }, "p1": { "x": 180, "y": 0 }, "p2": { "x": 180, "y": 160 }
+    },
+    {
+      "action": "trace", "type": "points", "duration": 500, "smooth": "catmull", "closed": true,
+      "label": "平滑闭合折线",
+      "points": [
+        { "x": -120, "y": 0 }, { "x": -40, "y": -100 }, { "x": 80, "y": -60 }, { "x": 40, "y": 80 }
+      ]
+    }
+  ]
+}

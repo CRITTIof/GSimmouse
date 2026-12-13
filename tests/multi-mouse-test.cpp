@@ -198,21 +198,25 @@ void testPinnedDrag(HWND a, HWND b) {
     received=copyEvents();
     require(!received.empty() && received[0].hwnd==b, "hover resumes hit testing");
 }
-int runScript(const std::string& exe, const std::string& json, const char* flags="", bool render=false, int visibleLimit=0) {
+int runScript(const std::string& exe, const std::string& json, const char* flags="", bool render=false, int visibleLimit=0, bool layered=false) {
     std::ofstream("build/multi-runtime.json",std::ios::binary) << json;
     std::wstring command=utf8ToWide("\""+exe+"\" run build/multi-runtime.json "+(render?"":"--no-render ")+flags);
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES),nullptr,TRUE};
     HANDLE log=CreateFileW(L"build/multi-child.log",GENERIC_WRITE,FILE_SHARE_READ,&attributes,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     STARTUPINFOW si{}; si.cb=sizeof(si); si.dwFlags=STARTF_USESTDHANDLES; si.hStdOutput=log; si.hStdError=log;
     PROCESS_INFORMATION pi{};
+    // layered=true 强制走 CPU 分层窗口回退路径，覆盖两种呈现方式。
+    if (layered) SetEnvironmentVariableW(L"GSIM_NO_DCOMP", L"1");
+    else SetEnvironmentVariableW(L"GSIM_NO_DCOMP", nullptr);
     require(CreateProcessW(nullptr,command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi)!=0,"start CLI");
     const ULONGLONG deadline=GetTickCount64()+10000;
-    struct OverlayCheck { DWORD process; int count=0; bool valid=true; };
+    struct OverlayCheck { DWORD process; int count=0; bool valid=true; bool layered=false; };
     int maximum=0;
     while (WaitForSingleObject(pi.hProcess,5)==WAIT_TIMEOUT && GetTickCount64()<deadline) {
         pumpMessages();
         if (render) {
             OverlayCheck check{pi.dwProcessId};
+            check.layered=layered;
             EnumWindows([](HWND window, LPARAM parameter)->BOOL {
                 auto& check=*reinterpret_cast<OverlayCheck*>(parameter);
                 DWORD process=0; GetWindowThreadProcessId(window,&process);
@@ -221,7 +225,8 @@ int runScript(const std::string& exe, const std::string& json, const char* flags
                 if (std::wstring(title).find(L"自动化提示") != std::wstring::npos) return TRUE;
                 ++check.count;
                 const auto style=GetWindowLongPtrW(window,GWL_EXSTYLE);
-                const DWORD expected=WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TOPMOST;
+                const DWORD expected=WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOPMOST;
+                if (check.layered) check.valid=check.valid && (style&WS_EX_LAYERED)!=0;
                 check.valid=check.valid && (style&expected)==expected && !(GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION);
                 return TRUE;
             },reinterpret_cast<LPARAM>(&check));
@@ -236,7 +241,8 @@ int runScript(const std::string& exe, const std::string& json, const char* flags
     // PostMessage 的接收线程可能晚于发送进程退出才获得调度。
     const ULONGLONG drainUntil=GetTickCount64()+40;
     while (GetTickCount64()<drainUntil) { pumpMessages(); Sleep(2); }
-    if (render) require(maximum>=2,"two visible cursor overlays must coexist");
+    if (render) require(maximum>=(layered?2:1),layered?"two visible cursor overlays must coexist"
+                                                       :"merged composition overlay must be visible");
     return static_cast<int>(code);
 }
 void testAutoMouseCli(const std::string& exe, HWND a, HWND b) {
@@ -273,6 +279,11 @@ void testCli(const std::string& exe, HWND a, bool render=false) {
         if (event.message==WM_RBUTTONUP) up=event.at;
     }
     require(up>=down+160,"waiting must preserve the second click hold duration");
+    if (render) {
+        // 同场景再跑一遍 CPU 分层窗口回退路径，确认合并合成与逐窗合成两种呈现都可用。
+        clearEvents();
+        require(runScript(exe,json,"",true,0,true)==0,"layered fallback render");
+    }
 }
 
 std::string point(HWND hwnd) {

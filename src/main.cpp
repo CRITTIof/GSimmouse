@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "backends.h"
+#include "live.h"
 #include "json.h"
 #include "key_overlay.h"
 #include "mouse01_svg.inc"
@@ -50,6 +51,7 @@ struct Args {
     bool noRender = false;
     bool allowPhysical = false;
     bool noTrail = false;
+    bool noHalo = false;
     bool noAutomationNotice = false;
     std::optional<std::string> backend;
     std::optional<double> speed;
@@ -60,6 +62,12 @@ struct Args {
     int cancelAfterMs = -1;  // 测试用：到点模拟一次取消
     std::string snapshot;
     bool profile = false;
+    bool noStagger = false;
+    bool noDcomp = false;
+    int liveIdleTimeoutMs = 0;
+    int liveTargetWaitMs = 500;
+    int liveTargetTimeoutMs = 2000;
+    bool liveNoTargetCache = false;
 };
 
 int defaultsCommand(const Args& args) {
@@ -128,6 +136,15 @@ const char* usage() {
            "  backends               显示虚拟屏幕与后端可用性\n"
            "  defaults <操作>        查看、导入或重置默认配置\n"
            "  licenses               查看内嵌字体版权和许可\n"
+           "  live                   实时模式：从 stdin 逐行读取命令并立即执行\n"
+           "\n"
+           "live 选项：\n"
+           "  --backend / --speed / --scale / --opacity / --cdp-port 同 run\n"
+           "  --live-idle-timeout <毫秒>  空闲多久后自动退出，0 表示不超时（默认 0）\n"
+           "  --live-target-wait <毫秒>   查找目标的最长等待（默认 500）\n"
+           "  --live-target-timeout <毫秒> 单条命令解析目标的耗时上限（默认 2000）\n"
+           "  --live-no-target-cache       不缓存已解析的目标\n"
+           "  --no-render / --no-trail / --no-halo / --no-automation-notice 同 run\n"
            "\n"
            "run 选项：\n"
            "  --dry-run              只打印计划，不注入\n"
@@ -139,9 +156,14 @@ const char* usage() {
            "  --user-activity <策略> ignore / pause / cancel\n"
            "  --cdp-port <端口>      覆盖 options.cdpPort\n"
            "  --no-trail             关闭移动轨迹\n"
+           "  --no-halo              关闭光标光晕（同色圆形柔光）\n"
            "  --allow-physical       已废弃；physical 始终拒绝真实系统输入\n"
            "  --snapshot <文件.bmp>  渲染中间帧并保存，不执行\n"
            "  --profile              输出渲染、调度和输入耗时统计\n"
+           "  --no-automation-notice 关闭“自动化进行中”提示层\n"
+           "  --no-stagger           关闭 >8 光标时的隔帧轮转（每轨回到 60fps）\n"
+           "  --no-dcomp             关闭 DirectComposition 合成层，回退到每光标分层窗口\n"
+           "  --cancel-after <毫秒>  到点模拟一次取消（测试用）\n"
            "  -h, --help             显示帮助";
 }
 
@@ -169,6 +191,8 @@ bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
             args.allowPhysical = true;
         } else if (argument == "--no-trail") {
             args.noTrail = true;
+        } else if (argument == "--no-halo") {
+            args.noHalo = true;
         } else if (argument == "--no-automation-notice") {
             args.noAutomationNotice = true;
         } else if (argument == "--backend") {
@@ -203,6 +227,24 @@ bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
             if (!value("--snapshot", args.snapshot)) return false;
         } else if (argument == "--profile") {
             args.profile = true;
+        } else if (argument == "--no-stagger") {
+            args.noStagger = true;
+        } else if (argument == "--no-dcomp") {
+            args.noDcomp = true;
+        } else if (argument == "--live-idle-timeout") {
+            std::string text;
+            if (!value("--live-idle-timeout", text)) return false;
+            args.liveIdleTimeoutMs = std::atoi(text.c_str());
+        } else if (argument == "--live-target-wait") {
+            std::string text;
+            if (!value("--live-target-wait", text)) return false;
+            args.liveTargetWaitMs = std::atoi(text.c_str());
+        } else if (argument == "--live-target-timeout") {
+            std::string text;
+            if (!value("--live-target-timeout", text)) return false;
+            args.liveTargetTimeoutMs = std::atoi(text.c_str());
+        } else if (argument == "--live-no-target-cache") {
+            args.liveNoTargetCache = true;
         } else if (!argument.empty() && argument[0] == '-') {
             error = "未知参数 " + argument + "\n\n" + usage();
             return false;
@@ -216,9 +258,10 @@ bool parseArgs(int argc, char** argv, Args& args, std::string& error) {
         return false;
     }
     const std::string first = positional[0];
-    if (first == "validate" || first == "run" || first == "backends" || first == "defaults" || first == "licenses") {
+    if (first == "validate" || first == "run" || first == "backends" || first == "defaults" ||
+        first == "licenses" || first == "live") {
         args.command = first;
-        if (first == "backends" || first == "licenses") {
+        if (first == "backends" || first == "licenses" || first == "live") {
             if (positional.size() > 1) {
                 error = first + " 不接受脚本路径";
                 return false;
@@ -361,41 +404,54 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
             const std::string& snapshotPath, int cancelAfterMs, bool profile) {
     const ScreenMetrics screen = virtualScreen();
 
-    SvgPath svgPath;
     std::string error;
-    if (!parseSvgPath(svgPathData(kMouseSvg), svgPath, error)) {
-        std::cerr << "错误：内置光标 SVG 解析失败：" << error << "\n";
-        return kExitEnvironment;
-    }
 
+    // 只有真正要画东西时才解析 SVG、建 D2D 设备和画布。
+    // --no-render 且不写快照时跳过整条绘制链，启动只留脚本解析和注入。
+    const bool needOverlay = render && snapshotPath.empty();
+    const bool needDrawing = render || !snapshotPath.empty();
+
+    SvgPath svgPath;
     Renderer renderer;
-    if (!renderer.initialize(svgPath, script.options, error)) {
-        std::cerr << "错误：" << error << "\n";
-        return kExitEnvironment;
-    }
-
     Canvas canvas;
-    if (!canvas.create(renderer.canvasSize(), renderer.canvasSize(), error)) {
-        std::cerr << "错误：" << error << "\n";
-        return kExitEnvironment;
-    }
-    renderer.attachCanvas(canvas.dc(), canvas.bits());
-
     LayeredWindow overlay;
     AutomationNotice automationNotice;
     KeyOverlay keyOverlay;
-    const bool displayKeys=render && script.options.showKeys && std::any_of(
-        timeline.actions().begin(),timeline.actions().end(),[](const Action& a){return a.kind==ActionKind::KeyDown;});
-    if (render) {
-        if (!overlay.create(renderer.canvasSize(), renderer.canvasSize(),
-                            L"GSimmouse C++ 虚拟光标", error)) {
-            std::cerr << "错误：无法创建覆盖窗口：" << error << "\n";
-            std::cerr << "可加 --no-render 在不显示光标的情况下执行。\n";
+
+    if (needDrawing) {
+        if (!parseSvgPath(svgPathData(kMouseSvg), svgPath, error)) {
+            std::cerr << "错误：内置光标 SVG 解析失败：" << error << "\n";
             return kExitEnvironment;
         }
-        if (backend != nullptr) {
-            backend->excludeWindow(overlay.hwnd());
+        if (!renderer.initialize(svgPath, script.options, error)) {
+            std::cerr << "错误：" << error << "\n";
+            return kExitEnvironment;
         }
+        if (needOverlay) {
+            // 渲染器直接写覆盖窗口的 DIB，提交时不再整幅拷贝。
+            if (!overlay.create(renderer.canvasSize(), renderer.canvasSize(),
+                                L"GSimmouse C++ 虚拟光标", error)) {
+                std::cerr << "错误：无法创建覆盖窗口：" << error << "\n";
+                std::cerr << "可加 --no-render 在不显示光标的情况下执行。\n";
+                return kExitEnvironment;
+            }
+            renderer.attachCanvas(overlay.dc(), overlay.bits());
+            if (backend != nullptr) {
+                backend->excludeWindow(overlay.hwnd());
+            }
+        } else {
+            if (!canvas.create(renderer.canvasSize(), renderer.canvasSize(), error)) {
+                std::cerr << "错误：" << error << "\n";
+                return kExitEnvironment;
+            }
+            renderer.attachCanvas(canvas.dc(), canvas.bits());
+        }
+    }
+
+    const bool displayKeys=render && script.options.showKeys && std::any_of(
+        timeline.actions().begin(),timeline.actions().end(),[](const Action& a){return a.kind==ActionKind::KeyDown;});
+
+    if (needOverlay) {
         const auto& notice = script.options.automationNotice;
         const unsigned noticeColor = (static_cast<unsigned>(notice.color.r) << 16) |
                                      (static_cast<unsigned>(notice.color.g) << 8) |
@@ -408,6 +464,8 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
         }
         if (automationNotice.hwnd() && backend) backend->excludeWindow(automationNotice.hwnd());
     }
+
+    const HDC drawDc = needOverlay ? overlay.dc() : (needDrawing ? canvas.dc() : nullptr);
 
     if (displayKeys) {
         if (!keyOverlay.initialize(script.options.keyOverlay.fontSize,
@@ -427,7 +485,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
             const Frame stepFrame = timeline.frameAt(t);
             std::vector<const Ripple*> stepRipples;
             timeline.collectRipples(t, stepRipples);
-            if (!renderer.render(canvas.dc(), stepFrame, t, stepRipples, screen, bounds, error)) {
+            if (!renderer.render(drawDc, stepFrame, t, stepRipples, screen, bounds, error)) {
                 std::cerr << "错误：" << error << "\n";
                 return kExitEnvironment;
             }
@@ -435,7 +493,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
         const Frame frame = timeline.frameAt(at);
         std::vector<const Ripple*> ripples;
         timeline.collectRipples(at, ripples);
-        if (!renderer.render(canvas.dc(), frame, at, ripples, screen, bounds, error)) {
+        if (!renderer.render(drawDc, frame, at, ripples, screen, bounds, error)) {
             std::cerr << "错误：" << error << "\n";
             return kExitEnvironment;
         }
@@ -453,12 +511,19 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
     uint32_t lastTick = lastInputTick();
 
     const auto startClock = std::chrono::steady_clock::now();
+    PreciseTimer timer;
     const double frameMs = 1000.0 / 60.0;
     double pausedTotalMs = 0.0;
     bool paused = false;
     auto pauseStart = startClock;
     auto lastInputAt = startClock - std::chrono::seconds(10);
     std::vector<bool> fired(timeline.actions().size(), false);
+    // actions 按 atMs 升序时，未触发的动作总是集合前缀 [firstUnfired, n)：
+    // 每帧判断"有没有到期动作"从全表扫描降为一次比较。
+    std::size_t firstUnfired = 0;
+    const bool actionsOrdered = std::is_sorted(
+        timeline.actions().begin(), timeline.actions().end(),
+        [](const Action& a, const Action& b) { return a.atMs < b.atMs; });
     std::size_t reportedSteps = 0;
     long long frames = 0;
     double totalWorkMs = 0.0;
@@ -468,6 +533,8 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
     bool cancelled = false;
     bool failed = false;
     bool automationNoticePresented = false;
+    // 提示层当前使用的屏幕几何；每帧与 virtualScreen() 比较，变化时按新尺寸重建。
+    ScreenMetrics noticeScreen = screen;
 
     auto elapsedMs = [&](std::chrono::steady_clock::time_point now) {
         const double raw =
@@ -512,67 +579,75 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                     std::chrono::duration<double, std::milli>(now - pauseStart).count();
             }
             double nextDueMs = frameMs;
-            for (std::size_t i = 0; i < timeline.actions().size(); ++i) {
+            for (std::size_t i = firstUnfired; i < timeline.actions().size(); ++i) {
                 if (!fired[i]) {
                     nextDueMs = std::min(nextDueMs, std::max(0.5, timeline.actions()[i].atMs - elapsed));
                     break;
                 }
             }
-            const auto sleepMs = static_cast<long long>(std::clamp(nextDueMs, 1.0, 8.0));
-            std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+            const double sleepMs = std::clamp(nextDueMs, 1.0, 8.0);
+            timer.sleepMs(sleepMs);
             continue;
         }
 
         const auto workStart = std::chrono::steady_clock::now();
         const double time = std::min(elapsed, timeline.durationMs());
         const Frame frame = timeline.frameAt(time);
-        bool actionDue = false;
-        for (std::size_t actionIndex = 0; actionIndex < timeline.actions().size(); ++actionIndex) {
-            if (!fired[actionIndex] && timeline.actions()[actionIndex].atMs <= elapsed) {
-                actionDue = true;
-                break;
+        bool actionDue;
+        if (actionsOrdered) {
+            actionDue = firstUnfired < timeline.actions().size() &&
+                        timeline.actions()[firstUnfired].atMs <= elapsed;
+        } else {
+            actionDue = false;
+            for (std::size_t actionIndex = 0; actionIndex < timeline.actions().size(); ++actionIndex) {
+                if (!fired[actionIndex] && timeline.actions()[actionIndex].atMs <= elapsed) {
+                    actionDue = true;
+                    break;
+                }
             }
         }
-        const bool frameDue = elapsed - lastRenderElapsed >= frameMs;
+        // 高精度唤醒后相邻两帧的间隔可能差几十微秒，留半帧容差避免偶发丢帧。
+        const bool frameDue = elapsed - lastRenderElapsed >= frameMs - 0.5;
         timeline.collectRipples(time, rippleScratch);
 
-        if ((render || !snapshotPath.empty()) && (actionDue || frameDue || !render)) {
+        if (needDrawing && (actionDue || frameDue || !render)) {
             SceneBounds bounds;
-            if (!renderer.render(canvas.dc(), frame, time, rippleScratch, screen, bounds, error)) {
+            if (!renderer.render(drawDc, frame, time, rippleScratch, screen, bounds, error)) {
                 std::cerr << "错误：" << error << "\n";
                 failed = true;
                 break;
             }
-            if (render) {
-                if (!overlay.present(bounds.x, bounds.y, renderer.canvasSize(),
-                                     renderer.canvasSize(), canvas.bits())) {
-                    std::cerr << "错误：UpdateLayeredWindowIndirect 失败（错误码 "
-                              << GetLastError() << "）\n";
+            if (needOverlay) {
+                // 只提交本帧真正有内容的矩形，而不是固定的 512×512 画布。
+                // 失败原因由 present 给出：参数/状态非法与 ULW 错误码是两回事。
+                if (!overlay.present(bounds.x, bounds.y, bounds.width, bounds.height, error)) {
+                    std::cerr << "错误：" << error << "\n";
                     failed = true;
                     break;
                 }
                 ++presents;
-                if (!automationNoticePresented && !automationNotice.present(screen)) {
-                    std::cerr << "错误：提交自动化提示层失败\n";
-                    failed = true;
-                    break;
+                // 虚拟屏幕的尺寸或原点可能因改分辨率/缩放/换显示器而变化：此时让提示层
+                // 按新几何重建并整层重画；只有真正重建不出来才中止整轮运行。
+                const ScreenMetrics currentScreen = virtualScreen();
+                const bool screenChanged =
+                    currentScreen.x != noticeScreen.x || currentScreen.y != noticeScreen.y ||
+                    currentScreen.width != noticeScreen.width ||
+                    currentScreen.height != noticeScreen.height;
+                if (!automationNoticePresented || screenChanged) {
+                    if (!automationNotice.present(currentScreen, error)) {
+                        std::cerr << "错误：" << error << "\n";
+                        failed = true;
+                        break;
+                    }
+                    noticeScreen = currentScreen;
+                    automationNoticePresented = true;
                 }
-                automationNoticePresented = true;
             }
             lastRenderElapsed = elapsed;
         }
 
-        // 先提交画面，再执行同一时刻到期的输入。
-        for (std::size_t i = 0; i < timeline.actions().size(); ++i) {
-            const Action& action = timeline.actions()[i];
-            if (fired[i] || action.atMs > elapsed) {
-                continue;
-            }
-            fired[i] = true;
-            if (backend == nullptr) {
-                continue;
-            }
-
+        // 输入注入：进度等待 + 分发到后端。两条调度路径共用同一份逻辑。
+        const auto inject = [&](const Action& action) -> bool {
             // 动作点附近有真实操作时稍等，避免和用户抢同一个控件。
             if (script.options.avoidUserCursor && action.kind != ActionKind::KeyUp) {
                 const auto waitStart = std::chrono::steady_clock::now();
@@ -584,7 +659,7 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                        std::chrono::duration<double, std::milli>(
                            std::chrono::steady_clock::now() - waitStart)
                                .count() < 2000.0) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                    timer.sleepMs(8.0);
                 }
             }
 
@@ -603,7 +678,10 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
                     }
                     break;
                 case ActionKind::Move:
-                    ok = backend->move(action.x, action.y, action.buttonsMask, error);
+                    ok = action.window.has_value()
+                             ? backend->moveWindow(*action.window, action.x, action.y,
+                                                   action.buttonsMask, error)
+                             : backend->move(action.x, action.y, action.buttonsMask, error);
                     break;
                 case ActionKind::ButtonDown:
                     ok = backend->buttonDown(action.x, action.y, action.button,
@@ -627,8 +705,39 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
             if (!ok) {
                 std::cerr << "错误：步骤 " << (action.stepIndex + 1) << " 注入失败：" << error
                           << "\n";
-                failed = true;
-                break;
+            }
+            return ok;
+        };
+
+        // 先提交画面，再执行同一时刻到期的输入。
+        if (actionsOrdered) {
+            while (firstUnfired < timeline.actions().size() &&
+                   timeline.actions()[firstUnfired].atMs <= elapsed) {
+                const Action& action = timeline.actions()[firstUnfired];
+                fired[firstUnfired] = true;
+                ++firstUnfired;
+                if (backend == nullptr) {
+                    continue;
+                }
+                if (!inject(action)) {
+                    failed = true;
+                    break;
+                }
+            }
+        } else {
+            for (std::size_t i = 0; i < timeline.actions().size(); ++i) {
+                const Action& action = timeline.actions()[i];
+                if (fired[i] || action.atMs > elapsed) {
+                    continue;
+                }
+                fired[i] = true;
+                if (backend == nullptr) {
+                    continue;
+                }
+                if (!inject(action)) {
+                    failed = true;
+                    break;
+                }
             }
         }
         if (failed) {
@@ -648,11 +757,15 @@ int execute(const Script& script, const Timeline& timeline, Backend* backend, bo
         }
 
         ++frames;
+        // 落后超过两帧就丢帧对齐到当前时刻：补帧只会更晚，还会把 CPU 打满。
+        if (elapsed > (frames + 2) * frameMs) {
+            frames = static_cast<long long>(elapsed / frameMs);
+        }
         const auto deadline =
             startClock + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                              std::chrono::duration<double, std::milli>(frames * frameMs +
                                                                        pausedTotalMs));
-        std::this_thread::sleep_until(deadline);
+        timer.sleepUntil(deadline);
     }
 
     if (!heldKeyboard.release()) failed=true;
@@ -716,6 +829,9 @@ int runCommand(const Args& args) {
     if (args.noTrail) {
         script.options.trail = false;
     }
+    if (args.noHalo) {
+        script.options.cursor.halo.enabled = false;
+    }
     if (args.noAutomationNotice) script.options.automationNotice.enabled = false;
     if (args.scale.has_value()) {
         script.options.scale = std::clamp(*args.scale, 0.5, 3.0);
@@ -740,6 +856,7 @@ int runCommand(const Args& args) {
         if (args.backend) mouse.options.backend=script.options.backend;
         if (args.speed) mouse.options.speed=script.options.speed;
         if (args.noTrail) mouse.options.trail=false;
+        if (args.noHalo) mouse.options.cursor.halo.enabled=false;
         if (args.noAutomationNotice) mouse.options.automationNotice.enabled=false;
         if (args.scale) mouse.options.scale=script.options.scale;
         if (args.opacity) mouse.options.opacity=script.options.opacity;
@@ -757,6 +874,16 @@ int runCommand(const Args& args) {
         Script mouse=script;
         mouse.id="initial";
         script.mice.push_back(std::move(mouse));
+    }
+    if (args.command == "validate") {
+        const ScreenMetrics screen = virtualScreen();
+        Timeline probe;
+        std::string buildError;
+        if (!probe.build(script, screen.x + screen.width / 2.0, screen.y + screen.height / 2.0,
+                         {}, buildError)) {
+            std::cerr << "错误：" << buildError << std::endl;
+            return kExitInvalidScript;
+        }
     }
     if (!script.mice.empty() || !script.tasks.empty()) {
         if (args.command=="validate") {
@@ -839,6 +966,63 @@ int runCommand(const Args& args) {
                    args.cancelAfterMs, args.profile);
 }
 
+bool applyLiveOverrides(const Args& args, Script& script) {
+    if (args.backend.has_value()) {
+        if (*args.backend == "auto") {
+            script.options.backend = BackendKind::Auto;
+        } else if (*args.backend == "wm") {
+            script.options.backend = BackendKind::Wm;
+        } else if (*args.backend == "uia") {
+            script.options.backend = BackendKind::Uia;
+        } else if (*args.backend == "cdp") {
+            script.options.backend = BackendKind::Cdp;
+        } else if (*args.backend == "physical") {
+            script.options.backend = BackendKind::Physical;
+        } else {
+            std::cerr << "错误：未知后端 " << *args.backend << "\n";
+            return false;
+        }
+    }
+    if (args.speed.has_value()) script.options.speed = std::clamp(*args.speed, 0.1, 10.0);
+    if (args.noTrail) script.options.trail = false;
+    if (args.noHalo) script.options.cursor.halo.enabled = false;
+    if (args.noAutomationNotice) script.options.automationNotice.enabled = false;
+    if (args.scale.has_value()) script.options.scale = std::clamp(*args.scale, 0.5, 3.0);
+    if (args.opacity.has_value()) script.options.opacity = std::clamp(*args.opacity, 0.0, 1.0);
+    if (args.cdpPort.has_value()) script.options.cdpPort = *args.cdpPort;
+    if (args.userActivity.has_value()) {
+        std::cerr << "提示：实时模式固定使用 ignore 用户活动策略，--user-activity 被忽略\n";
+    }
+    return true;
+}
+
+int liveCommand(const Args& args) {
+    // 空脚本只用于取得与批量模式一致的默认配置（defaults.json 覆盖 + 命令行覆盖）。
+    gjson::Value document;
+    std::string error;
+    if (!gjson::Parser("{\"version\":1,\"name\":\"live\",\"steps\":[]}").parse(document, error)) {
+        std::cerr << "错误：" << error << "\n";
+        return kExitEnvironment;
+    }
+    Script script;
+    if (!parseScript(document, script, error)) {
+        std::cerr << "错误：" << error << "\n";
+        return kExitInvalidScript;
+    }
+    if (!applyLiveOverrides(args, script)) {
+        return kExitInvalidScript;
+    }
+
+    LiveOptions live;
+    live.render = !args.noRender;
+    live.allowPhysical = args.allowPhysical;
+    live.idleTimeoutMs = args.liveIdleTimeoutMs;
+    live.targetWaitMs = args.liveTargetWaitMs;
+    live.targetTimeoutMs = args.liveTargetTimeoutMs;
+    live.targetCache = !args.liveNoTargetCache;
+    return runLiveSession(script.options, live, script.options.backend, g_cancelRequested);
+}
+
 int backendsCommand() {
     const ScreenMetrics screen = virtualScreen();
     std::printf("虚拟屏幕：%dx%d @ (%d, %d)\n", screen.width, screen.height, screen.x, screen.y);
@@ -874,9 +1058,15 @@ int wmain(int argc, wchar_t** wideArgv) {
         return kExitInvalidScript;
     }
 
+    // 命令行开关与同名环境变量等价：两者任一为真即关闭对应功能。
+    if (args.noStagger) SetEnvironmentVariableW(L"GSIM_NO_STAGGER", L"1");
+    if (args.noDcomp) SetEnvironmentVariableW(L"GSIM_NO_DCOMP", L"1");
+
     int exitCode = kExitSuccess;
     if (args.command == "backends") {
         exitCode = backendsCommand();
+    } else if (args.command == "live") {
+        exitCode = liveCommand(args);
     } else if (args.command == "licenses") {
         std::cout << kReiconLicense;
     } else {

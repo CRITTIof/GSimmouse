@@ -1,13 +1,15 @@
 # GSimmouse
 
-GSimmouse 是一款独立的 Windows C++ 命令行工具：在桌面上绘制虚拟鼠标指针，并按 JSON 脚本执行移动、点击、拖拽、滚动与等待。它不移动真实系统光标，支持 Direct2D 渲染，以及窗口消息、UI Automation 和 Chrome DevTools Protocol 后端。
+GSimmouse 是一款独立的 Windows C++ 命令行工具：在桌面上绘制虚拟鼠标指针，并按 JSON 脚本执行移动、点击、拖拽、滚动、等待与轨迹。它不移动真实系统光标，支持 Direct2D 渲染，以及窗口消息、UI Automation 和 Chrome DevTools Protocol 后端。
 
 ## 功能
 
 - `validate`：校验脚本结构与动作语义。
 - `run`：执行脚本，可调节速度、尺寸、透明度、轨迹和用户活动策略。
 - `backends`：列出当前可用的执行后端。
+- `live`：实时模式，通过 stdin/stdout 逐条下发并立即执行动作（见 [docs/live-mode.md](docs/live-mode.md)）。
 - 支持缓动、元素定位、取消、安全让行和 BMP 帧快照。
+- 支持 `trace` 轨迹：圆、椭圆、圆弧、贝塞尔、点列、正弦波、螺旋、Lissajous、玫瑰线，以及以光标/屏幕中点为原点的自定义函数图像。
 
 内置指针为 Mouse01。脚本尺寸可通过 `options.scale` 设置，也可由 `--scale` 覆盖；透明度可通过 `options.opacity` 或 `--opacity` 设置。
 
@@ -36,12 +38,14 @@ cmake --install build/cmake --config Release --prefix dist/install
 
 ```powershell
 build\gsim-cpp.exe backends
+build\gsim-cpp.exe live --backend wm --live-idle-timeout 30000
 build\gsim-cpp.exe validate samples\hello.json
 build\gsim-cpp.exe run samples\hello.json
 build\gsim-cpp.exe run samples\hello.json --scale 2 --opacity 0.55
 build\gsim-cpp.exe run samples\hello.json --user-activity pause
 build\gsim-cpp.exe run samples\browser-cdp.json --cdp-port 9222
 build\gsim-cpp.exe run samples\swarm-demo.json --profile
+build\gsim-cpp.exe run samples\swarm-demo.json --no-stagger --no-dcomp
 ```
 
 CDP 示例需要以调试端口启动的 Edge 或 Chrome。运行 `--help` 查看命令和选项。退出码：`0` 成功、`2` 脚本无效、`3` 执行失败、`4` 环境不满足、`130` 用户取消。
@@ -54,6 +58,18 @@ CDP 示例需要以调试端口启动的 Edge 或 Chrome。运行 `--help` 查�
 cl /nologo /std:c++20 /O2 /MT /EHsc /utf-8 tests\cancel-test.cpp /Fe:tests\cancel-test.exe /link user32.lib
 tests\cancel-test.exe "$PWD\build\gsim-cpp.exe" "$PWD\samples\still-demo.json" break
 ```
+
+## 性能与诊断
+
+覆盖层按固定 60Hz 节拍绘制与提交，普通运行不再空转等待。以下环境变量只影响诊断，不改变脚本语义：
+
+- `GSIM_PROF=1`：退出时打印逐帧分段耗时（`[render-prof] frames=… avg: clear=… lines=… cursor=… enddraw=… total=… ms`），`--profile` 另打印每轨帧数与提交数。
+- `GSIM_NOCACHE=1`：关闭窗口目标分类缓存，用于对比 `wm` 后端坐标命中开销。
+- `GSIM_NOWIC=1`：强制回退到 DC 渲染目标，用于对比 WIC 内存位图路径。
+- `GSIM_NO_DCOMP=1`：多轨回退到“每光标一个分层窗口”的旧呈现路径，用于对比合并合成层；也可用 `run … --no-dcomp` 只对本次运行生效。
+- `GSIM_NO_STAGGER=1`：关闭“可见光标超过 8 个时把整屏合成节拍降到 30fps”的默认行为；也可用 `run … --no-stagger` 只对本次运行生效。
+
+典型读数（2560×1440）：单光标稳定 60fps，每帧绘制约 0.41ms；多轨默认走合并合成层，16 轨（协议上限）同时活动时 30fps 整屏节拍下每次提交 0.65ms、峰值内存 144MB（旧的分层窗口路径同场景 CPU 2.45s、287MB）；合成层每次提交都整面清空重画，不按包围盒局部擦除，因此不会残留旧光标；蜂群 128 任务 / 16 并发名义 16.2s、实测 18.9s；`run --no-render --cancel-after 50` 的启动开销约 10ms。图形测试请始终加外部超时（如 `timeout 60 …`），避免窗口类进程在异常时长时间驻留。
 
 ## 项目结构
 
@@ -151,7 +167,7 @@ pwsh tests/auto-mouse-validation.ps1
 
 `options.animations.enabled=true` 启用鼠标出入场渐变及零时间移动的双边缩放渐变，`fadeMs` 默认180、`teleportMs` 默认240毫秒。动画不推迟输入，按住按钮或键盘时不生成瞬移残影。
 
-`options.trailMs` 和 `options.rippleMs` 分别控制轨迹保留时间与点击/滚动波纹寿命，范围均为 0–5000 毫秒。`options.cursor.trail`、`trailOpacity` 和 `trailWidth` 控制拖尾颜色、透明度和宽度；拖尾默认白色。
+`options.trailMs` 和 `options.rippleMs` 分别控制轨迹保留时间与点击/滚动波纹寿命，范围均为 0–5000 毫秒。`options.cursor.trail`、`trailOpacity` 和 `trailWidth` 控制拖尾颜色、透明度和宽度；拖尾默认白色。`options.cursor.halo` 控制与光标同色的圆形光晕，默认开启，可写 `false` 或 `{enabled, radius, opacity}`（半径默认 22，按 1 倍缩放计）。左右移动的转向角随水平速度连续变化，范围 0°–20°。
 
 蜂群以 `tasks` 替代 `steps` / `mice`，启用 `options.swarm.enabled`，每个任务包含唯一 `id`、工作点 `at` 与完整 `steps`。每只鼠标从随机屏幕边缘飞入，完成整个任务再飞出；任务内拖动固定同一鼠标与原接收窗口。并发上限默认12，飞行不发送输入，取消释放活动输入且不启动剩余任务。
 
@@ -167,7 +183,7 @@ pwsh tests/swarm-validation.ps1
 
 默认动效全部开启。`options.automationNotice` 默认显示屏幕四边透明度渐变色条，并在顶部显示“自动化操作中”；色条从屏幕边缘向内透明度逐渐降低。可自定义 `text`、`color`、`opacity`、`width`、`topHeight` 和 `fontSize`，设置 `enabled:false` 可关闭；命令行可用 `--no-automation-notice` 临时关闭。
 
-`move`、`wait` 和 `drag` 省略时间参数时，分别使用 `options.defaultMoveMs`（400）、`options.defaultWaitMs`（250）和 `options.defaultDragMs`（600）。构建时会把 `config/defaults.json` 嵌入 EXE，发布后无需旁置配置文件。`defaults show` 查看生效配置，`defaults builtin` 查看内嵌配置，`defaults import <文件>` 导入当前用户覆盖，`defaults path` 显示覆盖文件位置，`defaults reset` 恢复内嵌值。`licenses` 查看随 EXE 内嵌的字体版权和许可。
+`move`、`wait`、`drag` 和 `trace` 省略时间参数时，分别使用 `options.defaultMoveMs`（400）、`options.defaultWaitMs`（250）、`options.defaultDragMs`（600）和 `options.defaultTraceMs`（1600）。轨迹用 `origin` 选择原点，用 `inject` 控制真实移动的注入方式，用 `window` 固定接收窗口；起点、表达式语法和 12 种形状详见 [docs/usage.md](docs/usage.md) 第 4.1 节。构建时会把 `config/defaults.json` 嵌入 EXE，发布后无需旁置配置文件。`defaults show` 查看生效配置，`defaults builtin` 查看内嵌配置，`defaults import <文件>` 导入当前用户覆盖，`defaults path` 显示覆盖文件位置，`defaults reset` 恢复内嵌值。`licenses` 查看随 EXE 内嵌的字体版权和许可。
 
 
 详细使用说明见 [docs/usage.md](docs/usage.md)，作为其他项目前置集成见 [docs/integration-prerequisite.md](docs/integration-prerequisite.md)。

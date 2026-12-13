@@ -80,7 +80,9 @@ public:
         const std::string token = text_.substr(start, index_ - start);
         char* end = nullptr;
         value = std::strtod(token.c_str(), &end);
-        return end != token.c_str();
+        // "1e999" 会得到 inf：SVG 路径来自编译期嵌入的光标图形，
+        // 一旦出现非有限值，后续几何计算与栅格化全是无意义结果，这里直接判非法。
+        return end != token.c_str() && std::isfinite(value);
     }
 
 private:

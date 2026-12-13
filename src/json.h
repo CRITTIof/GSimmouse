@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <utility>
@@ -143,6 +144,14 @@ private:
         if (end == token.c_str() || *end != '\0') {
             index_ = start;
             return fail("无法解析数字");
+        }
+        // P2-1：strtod 遇到 1e999 这类超出 double 可表示范围的写法会返回 ±inf 且不报错；
+        // 若原样接受，numberOr 会把它当普通数值带走，最终在窄化为 int 处触发未定义行为。
+        // 因此解析阶段就拒绝非有限结果，文案回显原始写法并带上下文位置，便于定位。
+        if (!std::isfinite(value)) {
+            index_ = start;
+            const std::string shown = token.size() <= 32 ? token : token.substr(0, 32) + "…";
+            return fail("数字越界（超出可表示范围，非有限值）：" + shown);
         }
         out.kind = Value::Kind::Number;
         out.number = value;

@@ -191,10 +191,10 @@
     },
     "point": {
       "type": "array",
-      "description": "物理像素坐标 [x, y]，可为负（副屏在主屏左侧/上方时）",
+      "description": "物理像素坐标 [x, y]，可为负（副屏在主屏左侧/上方时）；分量限制在 ±100000，避免越界数值被窄化为 int",
       "prefixItems": [
-        { "type": "integer" },
-        { "type": "integer" }
+        { "type": "integer", "minimum": -100000, "maximum": 100000 },
+        { "type": "integer", "minimum": -100000, "maximum": 100000 }
       ],
       "items": false,
       "minItems": 2,
@@ -328,6 +328,39 @@
               "maximum": 12,
               "default": 4.5,
               "description": "拖尾最大宽度"
+            },
+            "halo": {
+              "description": "光标同色圆形光晕；true/false 或 {enabled,radius,opacity}，默认开启",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "default": true,
+                      "description": "是否绘制光晕"
+                    },
+                    "radius": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 200,
+                      "default": 22,
+                      "description": "1 倍缩放下的光晕半径（像素）"
+                    },
+                    "opacity": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1,
+                      "default": 0.34,
+                      "description": "光晕中心不透明度"
+                    }
+                  }
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
             }
           }
         },
@@ -368,6 +401,7 @@
           "description": "按下到抬起的默认时长（毫秒）"
         },
         "defaultMoveMs": { "type": "number", "minimum": 0, "maximum": 60000, "default": 400 },
+        "defaultTraceMs": { "type": "number", "minimum": 1, "maximum": 60000, "default": 1600 },
         "defaultWaitMs": { "type": "number", "minimum": 0, "maximum": 60000, "default": 250 },
         "defaultDragMs": { "type": "number", "minimum": 0, "maximum": 60000, "default": 600 },
         "doubleClickIntervalMs": {
@@ -428,8 +462,8 @@
       "properties": {
         "action": { "const": "move" },
         "label": { "type": "string", "maxLength": 80 },
-        "x": { "type": "integer" },
-        "y": { "type": "integer" },
+        "x": { "type": "integer", "minimum": -100000, "maximum": 100000, "description": "物理像素坐标，限制 ±100000" },
+        "y": { "type": "integer", "minimum": -100000, "maximum": 100000, "description": "物理像素坐标，限制 ±100000" },
         "duration": {
           "type": "number",
           "minimum": 0,
@@ -438,6 +472,123 @@
           "description": "动画时长（毫秒），0 表示瞬移"
         },
         "easing": { "$ref": "#/$defs/easing", "default": "easeOutCubic" }
+      }
+    },
+    "traceStep": {
+      "description": "让虚拟光标沿轨迹行进。origin 决定原点（默认光标位置），类型所属字段见 type。parts 仅用于 chain。",
+      "type": "object",
+      "required": ["action", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "const": "trace" },
+        "label": { "type": "string", "maxLength": 80 },
+        "type": {
+          "enum": ["points", "bezier", "quadratic", "circle", "ellipse", "arc", "wave",
+                   "spiral", "lissajous", "rose", "function", "chain"]
+        },
+        "origin": { "enum": ["cursor", "screenCenter", "primaryCenter", "point"] },
+        "originX": { "type": "number" },
+        "originY": { "type": "number" },
+        "offsetX": { "type": "number", "default": 0 },
+        "offsetY": { "type": "number", "default": 0 },
+        "duration": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 60000,
+          "default": 1600,
+          "description": "轨迹时长（毫秒，必须大于 0）；chain 时省略且取各段之和"
+        },
+        "easing": { "$ref": "#/$defs/easing", "default": "easeOutCubic" },
+        "repeat": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 1 },
+        "reverse": { "type": "boolean", "default": false },
+        "pace": { "enum": ["time", "arcLength"], "default": "time" },
+        "segments": { "type": "integer", "minimum": 2, "maximum": 4096, "default": 256 },
+        "samples": { "type": "integer", "minimum": 2, "maximum": 1000 },
+        "inject": { "enum": ["sampled", "final", "none", true, false], "default": "sampled" },
+        "payload": { "enum": ["sampled", "final", "none", true, false], "description": "inject 的别名" },
+        "angleUnit": { "enum": ["degrees", "radians"], "default": "degrees" },
+        "approach": {
+          "type": ["number", "string"],
+          "minimum": 0,
+          "maximum": 60000,
+          "description": "靠近轨迹起点：auto（默认，250ms；已在起点时瞬移）、teleport 或毫秒数（0..60000）"
+        },
+        "approachEasing": { "$ref": "#/$defs/easing" },
+        "window": { "type": "string", "maxLength": 200, "description": "固定窗口标题（包含匹配）" },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["x", "y"], "additionalProperties": false,
+            "properties": { "x": { "type": "number" }, "y": { "type": "number" } }
+          }
+        },
+        "closed": { "type": "boolean", "default": false },
+        "smooth": { "enum": ["none", "catmull"], "default": "none" },
+        "tension": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5 },
+        "p0": { "type": "object", "required": ["x", "y"], "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" } } },
+        "p1": { "type": "object", "required": ["x", "y"], "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" } } },
+        "p2": { "type": "object", "required": ["x", "y"], "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" } } },
+        "p3": { "type": "object", "required": ["x", "y"], "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" } } },
+        "radius": { "type": "number", "minimum": 1, "description": "circle 的半径；ellipse/arc 中 radius 是 rx=ry 的简写，与显式 rx/ry 同现时以显式 rx/ry 为准" },
+        "rx": { "type": "number", "minimum": 1 },
+        "ry": { "type": "number", "minimum": 1 },
+        "rotation": { "type": "number", "default": 0 },
+        "startAngle": { "type": "number", "default": 0 },
+        "sweep": { "type": "number" },
+        "clockwise": { "type": "boolean", "default": false },
+        "amplitude": { "type": "number", "minimum": 1 },
+        "wavelength": { "type": "number", "minimum": 1 },
+        "length": { "type": "number", "minimum": 1 },
+        "phase": { "type": "number", "default": 0 },
+        "decay": { "type": "number", "default": 0 },
+        "axis": { "enum": ["x", "y"], "default": "x" },
+        "spiralKind": { "enum": ["archimedean", "log"], "default": "archimedean", "description": "spiral 类型；兼容历史拼写 logarithmic 并规范化为 log" },
+        "turns": { "type": "number" },
+        "startRadius": { "type": "number" },
+        "endRadius": { "type": "number" },
+        "ampX": { "type": "number", "minimum": 1 },
+        "ampY": { "type": "number", "minimum": 1 },
+        "freqX": { "type": "number" },
+        "freqY": { "type": "number" },
+        "k": { "type": "number", "minimum": 1 },
+        "form": { "enum": ["yOfX", "parametric", "polar"], "default": "yOfX" },
+        "expr": { "type": "string", "maxLength": 400 },
+        "xExpr": { "type": "string", "maxLength": 400 },
+        "yExpr": { "type": "string", "maxLength": 400 },
+        "rExpr": { "type": "string", "maxLength": 400 },
+        "xMin": { "type": "number" },
+        "xMax": { "type": "number" },
+        "tMin": { "type": "number" },
+        "tMax": { "type": "number" },
+        "thetaMin": { "type": "number" },
+        "thetaMax": { "type": "number" },
+        "vars": {
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        },
+        "scaleX": { "type": "number" },
+        "scaleY": { "type": "number" },
+        "fit": { "type": "boolean", "default": false },
+        "fitWidth": { "type": "number", "minimum": 1, "maximum": 10000, "default": 480 },
+        "fitHeight": { "type": "number", "minimum": 1, "maximum": 10000, "default": 320 },
+        "fitPadding": { "type": "number", "minimum": 0, "maximum": 1000, "default": 8 },
+        "onInvalid": { "enum": ["error", "skip"], "default": "error" },
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "duration": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 60000,
+                "description": "该段轨迹时长（毫秒），chain 时各段之和即总时长"
+              }
+            }
+          }
+        },
+        "anchor": { "enum": ["origin", "previous"], "default": "origin" }
       }
     },
     "clickStep": {
@@ -621,6 +772,7 @@
     "step": {
       "oneOf": [
         { "$ref": "#/$defs/moveStep" },
+        { "$ref": "#/$defs/traceStep" },
         { "$ref": "#/$defs/clickStep" },
         { "$ref": "#/$defs/dragStep" },
         { "$ref": "#/$defs/downStep" },

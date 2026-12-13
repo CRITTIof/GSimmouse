@@ -1,0 +1,48 @@
+{
+  "$schema": "../schema/script.schema.json",
+  "version": 1,
+  "name": "轨迹：垂直渐近线",
+  "description": "1/x、tan(x) 与 1/x² 在极点处断开，fit 不被离群采样撑大",
+  "options": {
+    "speed": 1,
+    "trail": true
+  },
+  "steps": [
+    {
+      "action": "trace",
+      "type": "function",
+      "form": "yOfX",
+      "expr": "1/x",
+      "xMin": -6,
+      "xMax": 6,
+      "segments": 512,
+      "fit": true,
+      "duration": 1200,
+      "label": "y = 1/x"
+    },
+    {
+      "action": "trace",
+      "type": "function",
+      "form": "yOfX",
+      "expr": "tan(x)",
+      "xMin": -4,
+      "xMax": 4,
+      "segments": 512,
+      "fit": true,
+      "duration": 1200,
+      "label": "y = tan(x)"
+    },
+    {
+      "action": "trace",
+      "type": "function",
+      "form": "yOfX",
+      "expr": "1/(x*x)",
+      "xMin": -3,
+      "xMax": 3,
+      "segments": 512,
+      "fit": true,
+      "duration": 1000,
+      "label": "y = 1/x²"
+    }
+  ]
+}

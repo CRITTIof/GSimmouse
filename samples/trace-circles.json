@@ -1,0 +1,12 @@
+{
+  "$schema": "../schema/script.schema.json",
+  "version": 1,
+  "name": "轨迹：圆、圆弧、椭圆",
+  "description": "以当前光标位置为原点绘制椭圆、圆弧与圆；坐标按自身屏幕调整",
+  "options": { "speed": 1.0, "trail": true, "userActivity": "pause" },
+  "steps": [
+    { "action": "trace", "type": "ellipse", "rx": 220, "ry": 120, "duration": 900, "label": "椭圆" },
+    { "action": "trace", "type": "arc", "radius": 140, "startAngle": -90, "sweep": 300, "duration": 800, "label": "圆弧" },
+    { "action": "trace", "type": "circle", "radius": 160, "duration": 1000, "repeat": 2, "reverse": true, "label": "往返两圈" }
+  ]
+}

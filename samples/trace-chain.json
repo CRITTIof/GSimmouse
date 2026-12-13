@@ -1,0 +1,27 @@
+{
+  "$schema": "../schema/script.schema.json",
+  "version": 1,
+  "name": "轨迹：组合与容错",
+  "description": "chain 组合波形与收尾圆环；onInvalid=skip 跳过函数无效区间",
+  "options": { "speed": 1.0, "trail": true },
+  "steps": [
+    {
+      "action": "trace", "type": "chain", "anchor": "previous", "label": "波形接圆环",
+      "parts": [
+        {
+          "type": "wave", "origin": "cursor", "amplitude": 46, "wavelength": 92,
+          "length": 276, "duration": 800
+        },
+        {
+          "type": "circle", "origin": "cursor", "offsetX": 300, "offsetY": -140,
+          "radius": 90, "duration": 900
+        }
+      ]
+    },
+    {
+      "action": "trace", "type": "function", "form": "yOfX", "expr": "sqrt(x)",
+      "xMin": -2, "xMax": 6, "fit": true, "onInvalid": "skip", "duration": 700,
+      "label": "跳过 x<0 的无效段"
+    }
+  ]
+}

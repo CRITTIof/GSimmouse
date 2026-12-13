@@ -1,0 +1,11 @@
+{
+  "$schema": "../schema/script.schema.json",
+  "version": 1,
+  "name": "轨迹：螺旋",
+  "description": "阿基米德螺旋与对数螺旋；spiralKind 是唯一规范字段",
+  "options": { "speed": 1.0, "trail": true },
+  "steps": [
+    { "action": "trace", "type": "spiral", "spiralKind": "log", "turns": 3, "startRadius": 20, "endRadius": 180, "duration": 1600, "label": "对数螺旋" },
+    { "action": "trace", "type": "spiral", "spiralKind": "archimedean", "turns": 3, "startRadius": 20, "endRadius": 180, "duration": 1600, "label": "阿基米德螺旋" }
+  ]
+}

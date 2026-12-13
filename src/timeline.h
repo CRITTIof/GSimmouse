@@ -29,6 +29,7 @@ struct Action {
     int dx = 0;
     int dy = 0;
     std::optional<TargetSelector> target;
+    std::optional<std::string> window;  // trace 固定投递窗口标题；空则按坐标路由
     Key key;
     std::size_t cursorId = 0;
 };
@@ -128,8 +129,10 @@ private:
     double terminalFadeStartMs_=0, visualEndMs_=0;
     void finishVisualTiming();
     double rippleLifeMs_ = 320.0;
+    double rippleMaxLifeMs_ = 320.0;
     std::vector<CursorPath> cursors_;
     std::vector<Action> actions_;
     std::vector<Ripple> ripples_;
+    mutable std::vector<std::size_t> retireScratch_;
     std::vector<StepSpan> stepSpans_;
 };

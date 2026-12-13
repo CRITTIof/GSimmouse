@@ -4,6 +4,8 @@
 #include <cmath>
 #include <set>
 
+#include "trace.h"
+
 namespace {
 
 constexpr double kDefaultRippleMs = 320.0;
@@ -184,6 +186,97 @@ bool Timeline::build(const Script& script, double startX, double startY,
                 addAction(ActionKind::Move, time, step.x, step.y, held, false, 0, 0, std::nullopt);
                 break;
 
+            case Step::Kind::Trace: {
+                PreparedTrace prepared;
+                std::string traceError;
+                const PointI cursorStart{static_cast<int>(std::lround(x)),
+                                         static_cast<int>(std::lround(y))};
+                const ScreenMetrics screen = virtualScreen();
+                if (!prepareTrace(step.trace, cursorStart, screen, prepared, traceError)) {
+                    error = traceError;
+                    return false;
+                }
+                TracePoint first;
+                const bool hasFirst = traceFirstPoint(prepared, first);
+                const std::optional<std::string> window =
+                    step.trace.window.empty() ? std::nullopt
+                                              : std::optional<std::string>(step.trace.window);
+                auto pushMove = [&](double atMs, double px, double py) {
+                    addAction(ActionKind::Move, atMs, px, py, held, false, 0, 0, std::nullopt);
+                    actions_.back().window = window;
+                };
+                if (hasFirst && prepared.approachMs > 0.0) {
+                    const double approachStartX = x;
+                    const double approachStartY = y;
+                    const double approach = scaled(prepared.approachMs);
+                    addSegment(approach, first.x, first.y,
+                               isHeld ? Phase::Dragging : Phase::Moving, held,
+                               prepared.approachEasing);
+                    if (step.trace.inject != TraceSpec::Inject::None) {
+                        const int samples = std::clamp(
+                            static_cast<int>(std::ceil(prepared.approachMs / 16.0)), 1, 60);
+                        for (int i = 0; i < samples; ++i) {
+                            const double f = static_cast<double>(i) / static_cast<double>(samples);
+                            const double eased = prepared.approachEasing.evaluate(f);
+                            const double px = approachStartX + (first.x - approachStartX) * eased;
+                            const double py = approachStartY + (first.y - approachStartY) * eased;
+                            pushMove(time - approach + approach * f, px, py);
+                        }
+                    }
+                } else if (hasFirst) {
+                    // 瞬移接近：视觉直接从轨迹起点开始，第一次注入即把真实光标放过去。
+                    x = first.x;
+                    y = first.y;
+                }
+
+                const double loop = scaled(prepared.loopMs);
+                const Easing loopEasing = step.trace.easing.value_or(Easing{});
+                bool afterGap = false;  // 上一片落在断点上：下一个有效点必须瞬移过去
+                for (int repeatIndex = 0; repeatIndex < prepared.repeat; ++repeatIndex) {
+                    for (int i = 1; i <= prepared.samplesPerLoop; ++i) {
+                        const double p = static_cast<double>(i) / static_cast<double>(prepared.samplesPerLoop);
+                        TracePoint point = tracePointAtTimeProgress(prepared, p, loopEasing);
+                        if (!point.valid) {
+                            // onInvalid:"skip" 只跳过注入与画点，采样时间片必须保留：
+                            // 推进时间的唯一位置是 addSegment，直接 continue 会让总时长
+                            // 短于 duration×repeat，后续步骤与预计时长随之漂移。
+                            addIdle(loop / prepared.samplesPerLoop);
+                            afterGap = true;
+                            continue;
+                        }
+                        if (afterGap) {
+                            // 断点后的第一个有效点在极点另一侧：若按普通插值走完这一片，
+                            // 光标会沿直线扫过极点，画出跨越绘图区的竖线。改用零时长
+                            // 瞬移，再补一个时间片，保持节奏、注入次数与总时长不变。
+                            if (animations_.enabled && animations_.teleportMs > 0.0 &&
+                                pressed.empty() && pressedKeys.empty() &&
+                                (x != point.x || y != point.y)) {
+                                cursors_[cursor].teleports.push_back({time, x, y});
+                            }
+                            addSegment(0.0, point.x, point.y,
+                                       isHeld ? Phase::Dragging : Phase::Moving, held,
+                                       Easing{EasingPreset::Linear, false, 0.0, 0.0, 0.0, 0.0});
+                            addIdle(loop / prepared.samplesPerLoop);
+                            afterGap = false;
+                        } else {
+                            addSegment(loop / prepared.samplesPerLoop, point.x, point.y,
+                                       isHeld ? Phase::Dragging : Phase::Moving, held,
+                                       Easing{EasingPreset::Linear, false, 0.0, 0.0, 0.0, 0.0});
+                        }
+                        if (step.trace.inject == TraceSpec::Inject::Sampled) {
+                            pushMove(time, point.x, point.y);
+                        }
+                    }
+                    if (step.trace.inject == TraceSpec::Inject::Final) {
+                        TracePoint end = tracePointAtProgress(prepared, 1.0);
+                        if (end.valid) {
+                            pushMove(time, end.x, end.y);
+                        }
+                    }
+                }
+                break;
+            }
+
             case Step::Kind::Click: {
                 const PointI* target = targetPoint(step.target);
                 if (target != nullptr) {
@@ -363,6 +456,9 @@ void Timeline::finishVisualTiming() {
             terminalFadeStartMs_=std::max(terminalFadeStartMs_,effect.atMs+animations_.teleportMs);
     }
     visualEndMs_=terminalFadeStartMs_+(animations_.enabled ? animations_.fadeMs : 0);
+    // 涟漪按触发时间递增追加；记录最大存活时长供 collectRipples 反向剪枝。
+    rippleMaxLifeMs_=0;
+    for (const auto& ripple : ripples_) rippleMaxLifeMs_=std::max(rippleMaxLifeMs_,ripple.lifeMs);
 }
 
 bool Timeline::buildSwarm(const Script& task, PointI entry, PointI exit, double travelMs,
@@ -392,13 +488,71 @@ bool Timeline::buildSwarm(const Script& task, PointI entry, PointI exit, double 
 }
 
 Frame Timeline::frameAt(double timeMs) const {
+    // stepSpans_ 按开始时间升序，二分定位最后一个已开始的步骤，避免每帧全表扫描。
     std::size_t cursor=0;
-    for (const auto& span : stepSpans_) {
-        if (span.startMs>timeMs) break;
-        cursor=span.cursorId;
+    std::size_t low=0, high=stepSpans_.size();
+    while (low<high) {
+        const std::size_t middle=(low+high)/2;
+        if (stepSpans_[middle].startMs<=timeMs) { cursor=stepSpans_[middle].cursorId; low=middle+1; }
+        else high=middle;
     }
     return cursorFrameAt(cursor,timeMs);
 }
+
+namespace {
+
+// 转向角度的物理依据是水平速度：光标只在左右移动时倾斜，角度封顶 20°。
+// 速度取最近 kTurnWindowMs 的窗口平均，于是起步时角度从 0 连续长到目标值、
+// 停下时自然回正，无需再单独插入一段转向补间。
+constexpr double kMaxTurnAngle = 20.0;
+constexpr double kTurnWindowMs = 140.0;
+constexpr double kFullTurnSpeed = 2.5; // px/ms，达到最大角度所需的水平速度
+
+std::size_t segmentIndexAt(const std::vector<Segment>& segments, double timeMs) {
+    std::size_t low = 0;
+    std::size_t high = segments.size() - 1;
+    std::size_t index = 0;
+    while (low <= high) {
+        const std::size_t middle = (low + high) / 2;
+        if (segments[middle].startMs <= timeMs) {
+            index = middle;
+            low = middle + 1;
+        } else {
+            if (middle == 0) {
+                break;
+            }
+            high = middle - 1;
+        }
+    }
+    return index;
+}
+
+double segmentPositionX(const std::vector<Segment>& segments, double timeMs) {
+    if (segments.empty()) {
+        return 0.0;
+    }
+    if (timeMs < segments.front().startMs) {
+        return segments.front().fromX;
+    }
+    const Segment& segment = segments[segmentIndexAt(segments, timeMs)];
+    const double progress =
+        segment.durationMs <= 0.0
+            ? 1.0
+            : std::clamp((timeMs - segment.startMs) / segment.durationMs, 0.0, 1.0);
+    return segment.fromX + (segment.toX - segment.fromX) * segment.easing.evaluate(progress);
+}
+
+// sqrt 曲线让低速时的倾斜更明显，速度达到 kFullTurnSpeed 后封顶 20°。
+double turnAngleForHorizontalSpeed(double vx) {
+    const double speed = std::fabs(vx);
+    if (speed <= 1e-6) {
+        return 0.0;
+    }
+    const double normalized = std::sqrt(std::clamp(speed / kFullTurnSpeed, 0.0, 1.0));
+    return (vx < 0.0 ? -1.0 : 1.0) * kMaxTurnAngle * normalized;
+}
+
+} // namespace
 
 Frame Timeline::cursorFrameAt(std::size_t cursor, double timeMs) const {
     const auto& path=cursors_.at(cursor);
@@ -457,20 +611,19 @@ Frame Timeline::cursorFrameAt(std::size_t cursor, double timeMs) const {
     frame.button = segment.button;
     frame.progress = progress;
     const double dx = segment.toX - segment.fromX;
-    const double targetAngle = dx > 0.5 ? 8.0 : (dx < -0.5 ? -8.0 : 0.0);
-    double previousAngle = 0.0;
-    if (index > 0) {
-        const Segment& previous = segments_[index - 1];
-        const double previousDx = previous.toX - previous.fromX;
-        previousAngle = previousDx > 0.5 ? 8.0 : (previousDx < -0.5 ? -8.0 : 0.0);
-    }
-    if (!animations_.enabled) {
-        frame.angle = targetAngle;
-    } else {
-        constexpr double kTurnMs = 120.0;
-        const double turnProgress = std::clamp((time - segment.startMs) / kTurnMs, 0.0, 1.0);
-        const double easedTurn = 1.0 - std::pow(1.0 - turnProgress, 3.0);
-        frame.angle = previousAngle + (targetAngle - previousAngle) * easedTurn;
+    if (animations_.enabled) {
+        // 窗口平均水平速度：跨片段也连续，所以在连续快速移动之间不会闪回 0°。
+        const double past = std::max(0.0, time - kTurnWindowMs);
+        const double span = time - past;
+        if (span > 0.5) {
+            const double vx = (segmentPositionX(segments_, time) - segmentPositionX(segments_, past)) / span;
+            frame.angle = turnAngleForHorizontalSpeed(vx);
+        } else {
+            frame.angle = 0.0;
+        }
+    } else if (segment.durationMs > 0.0) {
+        // 关闭动画时不做平滑，直接按该片段的水平速度给出固定角度。
+        frame.angle = turnAngleForHorizontalSpeed(dx / segment.durationMs);
     }
     if (time>segment.startMs+segment.durationMs) frame.phase=Phase::Idle;
     return frame;
@@ -485,7 +638,7 @@ std::vector<CursorPose> Timeline::visualPosesAt(double time) const {
 void Timeline::visualPosesAt(double time, std::vector<CursorPose>& poses) const {
     poses.clear();
     if (time<0 || (animations_.enabled && time>visualEndMs_)) return;
-    std::set<std::size_t> retiringSlots;
+    retireScratch_.clear();
     // 同槽位仅保留最近一次卸载残影，零时间反复替换不会无限增加窗口。
     for (std::size_t i=cursors_.size();i-- >0;) {
         const auto& path=cursors_[i];
@@ -501,7 +654,12 @@ void Timeline::visualPosesAt(double time, std::vector<CursorPose>& poses) const 
                 break;
             }
         } else if (animations_.enabled && animations_.fadeMs>0 && time>=path.retiredMs &&
-                   time<path.retiredMs+animations_.fadeMs && retiringSlots.insert(path.slot).second) {
+                   time<path.retiredMs+animations_.fadeMs) {
+            // 复用成员缓冲替代 std::set，免去每帧堆分配；存活槽位数极少，线性查重即可。
+            bool seen=false;
+            for (const std::size_t slot : retireScratch_) if (slot==path.slot) { seen=true; break; }
+            if (seen) continue;
+            retireScratch_.push_back(path.slot);
             Frame ghost=cursorFrameAt(i,path.retiredMs);
             ghost.opacity*=1-(time-path.retiredMs)/animations_.fadeMs;
             ghost.trail=false;
@@ -514,11 +672,13 @@ void Timeline::visualPosesAt(double time, std::vector<CursorPose>& poses) const 
 
 void Timeline::collectRipples(double timeMs, std::vector<const Ripple*>& out) const {
     out.clear();
-    for (const Ripple& ripple : ripples_) {
-        if (timeMs >= ripple.atMs && timeMs < ripple.atMs + ripple.lifeMs) {
-            out.push_back(&ripple);
-        }
+    // ripples_ 按触发时间递增追加：从尾部回扫，越过存活窗口立即停止。
+    const double earliest=timeMs-rippleMaxLifeMs_;
+    for (auto it=ripples_.rbegin();it!=ripples_.rend();++it) {
+        if (it->atMs<earliest) break;
+        if (it->atMs<=timeMs && timeMs<it->atMs+it->lifeMs) out.push_back(&*it);
     }
+    std::reverse(out.begin(),out.end());
 }
 
 void Timeline::collectCursorRipples(std::size_t cursor, double timeMs, std::vector<const Ripple*>& out) const {
